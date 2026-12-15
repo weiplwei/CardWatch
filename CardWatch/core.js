@@ -43,6 +43,14 @@ const CW = (() => {
   }
   // Runs in the isolated world of an extension-created tab. No secrets are passed in.
   function inspect(s) {
+    // executeScript serializes this function alone. Return a safe, specific
+    // error from inside the page instead of losing exceptions at the tab boundary.
+    try{return readPage()}
+    catch(e){
+      const reason=['TypeError','ReferenceError','SyntaxError','RangeError'].includes(e?.name)?e.name:'Error';
+      return {error:'页面解析异常（'+reason+'），请反馈目标名称和版本',hold:false};
+    }
+    function readPage(){
     const flat=x=>(x||'').replace(/\s+/g,' ').trim();
     const root=document.body, body=root?.innerText || '';
     const error=(message,hold=false)=>({error:message,hold});
@@ -119,13 +127,18 @@ const CW = (() => {
         return error('已见自营报价，尚未确认可加入购物车');
       return {state:'in',price,seller};
     }
-    const identity=u=>{
+    const identity=href=>{
+      // DOM anchors expose .search but not URL.searchParams. Normalize both
+      // page and author hrefs before reading a numeric profile ID.
+      let u;
+      try{u=new URL(href,location.href)}catch{return false}
+      if(u.origin!==location.origin)return false;
       const key=u.pathname.replace(/\/+$/,'').replace(/\/posts$/i,'').toLowerCase();
       return !!((s.user&&key==='/'+s.user) || (s.uid&&(key==='/'+s.uid ||
         (key.startsWith('/people/')&&key.endsWith('/'+s.uid)) ||
         (key==='/profile.php' && u.searchParams.get('id')===s.uid))));
     };
-    if(!identity(new URL(location.href)))return error('主页地址与目标不一致，请核对跳转后的网址');
+    if(!identity(location.href))return error('主页地址与目标不一致，请核对跳转后的网址');
     const norm=t=>flat(t).replace(/[\u200b-\u200f\ufeff]/g,'').toLowerCase();
     const names=new Set([s.custom?'':norm(s.name),s.user,
       ...[...document.querySelectorAll('main h1,[role="main"] h1,h1,[role="heading"][aria-level="1"]')]
@@ -135,7 +148,8 @@ const CW = (() => {
       if(!article)return false;
       const heading=article.querySelector('h2,h3,h4,[role="heading"],strong');
       const by=heading?.querySelector('a[href]');
-      if(by && by.origin===location.origin && identity(by))return true;
+      if(by && identity(by.href))return true;
+      if(by && s.uid && by.pathname==='/profile.php' && /[?&]id=\d+/.test(by.search))return false;
       return names.has(norm(heading?.innerText)) || names.has(norm(article.innerText?.split('\n')[0]));
     };
     const postContainer=node=>{
@@ -192,6 +206,7 @@ const CW = (() => {
       return error('未找到可识别的帖子链接或正文，请检查页面加载情况');
     }
     return {posts:[...found.values()].slice(0,60)};
+    }
   }
   function process(s,prev,r,now){
     const next={...prev,checked:now,hold:false,fail:0},events=[];

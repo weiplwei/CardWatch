@@ -2,9 +2,11 @@
 
 在电脑上用 Chrome 检查卡牌新帖、补货和预售，通过 Telegram 发到本人私聊或一个群组，也可同时发送。扩展界面为简体中文。无需配置服务器。
 
-**[下载 v1.2.0 试用包](https://github.com/weiplwei/CardWatch/releases/download/v1.2.0/CardWatch-v1.2.0.zip)** · [安装与升级](安装与使用.md) · [反馈问题](https://github.com/weiplwei/CardWatch/issues/new/choose)
+**[下载 v1.2.1 试用包](https://github.com/weiplwei/CardWatch/releases/download/v1.2.1/CardWatch-v1.2.1.zip)** · [安装与升级](安装与使用.md) · [反馈问题](https://github.com/weiplwei/CardWatch/issues/new/choose)
 
 ## 已安装旧版
+
+v1.2.1 修复了 RipSociety 等主页的数字 ID 作者链接解析错误，并将脚本异常、访问权限与页面跳转分开提示。
 
 暂停监控，解压新版，将新 `CardWatch` 目录里的 6 个文件覆盖到原来加载的目录，保持原路径。进入 `chrome://extensions/` 点击 CardWatch 的重新加载按钮，然后重新打开面板并启动。请勿先卸载，卸载会清除本机配对和记录。
 

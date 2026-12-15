@@ -147,16 +147,25 @@ async function poll(tabId){
   let r;
   try{
     if(!tab || (st.hold && !matches(s,tab.url)))return;
-    const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:CW.inspect,args:[s]});
-    r=result;
-  }catch{}
+    const frames=await chrome.scripting.executeScript({target:{tabId},func:CW.inspect,args:[s]});
+    r=frames?.[0]?.result||{error:'页面脚本未返回结果，可能正在跳转或重新载入'};
+  }catch(e){
+    const msg=String(e?.message||'');
+    if(/cannot access|permission|host access/i.test(msg)){
+      r={error:'Chrome 未允许读取此页，请检查扩展的网站访问权限'};
+    }else if(/frame|removed|closed|navigat|no tab|discarded/i.test(msg)){
+      r={error:'目标标签页正在跳转、已休眠或被关闭'};
+    }else{
+      r={error:'Chrome 未能执行页面检查，请重新加载扩展'};
+    }
+  }
   if(!s.sku && r?.error && !r.hold && st.wait && Date.now()-st.wait<17000){
     st.status=s.bandai?'等待商品列表加载…':'等待帖子加载，稍后再读…';
     await save(d);
     setTimeout(()=>run(()=>poll(tabId)),10000);
     return;
   }
-  await record(d,s,r||{error:'页面不可读，请检查网站权限或网络'});
+  await record(d,s,r);
   await save(d);await flush(d);
 }
 function scheduleRead(id){setTimeout(()=>run(()=>poll(id)),7500)}

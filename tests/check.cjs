@@ -351,3 +351,49 @@ test('群发送受限不会保存失败绑定，异常消息仅私发，重复�
  await h.handle({op:'start',ids:['rip'],agree:true,minutes:2});
  h.seen[1]={error:'需要验证',hold:true};await h.poll(1);a.deepEqual(h.sent.map(s=>s.chat_id),[-100999,12]);
 });
+const ripLayout=(author=r.url)=>'<main><h1>RipSociety</h1><div role="article"><h3><a href="'+author+'">RipSociety</a></h3>\n<a href="/permalink.php?story_fbid=pfbidExample&id=61594057028722">刚刚</a><div data-ad-preview="message">Card update</div></div></main>';
+test('RipSociety 作者使用 profile.php 数字 ID 时，监控后台仍能读取帖子',async()=>{
+ const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32)};
+ await h.handle({op:'start',ids:['rip'],agree:true,minutes:2});
+ h.context.chrome.scripting.executeScript=async({args:[s]})=>[{result:view(s,ripLayout(),'https://www.facebook.com/people/RipSociety/61594057028722/')}];
+ await h.poll(1);
+ const st=h.data.data.states.rip;
+ a.equal(st.status,'首次记录 1 条');a.equal(st.kind,'ok');
+});
+test('RipSociety 作者主页带数字 ID 时可解析原帖并忽略追踪参数',()=>{
+ const result=view(r,ripLayout('/profile.php?id=61594057028722&ref=feed'));
+ a.equal(result.posts.length,1);a.equal(result.posts[0].id,'pfbidExample');
+});
+test('作者链接变化不重复提醒，第二条新帖只发一次，其他数字 ID 的正文不冒充目标',()=>{
+ const posts=markup=>view(r,'<h1>RipSociety</h1>'+markup);
+ const foreign=ripLayout('/profile.php?id=123456789').replace('id=61594057028722','id=123456789');
+ const update=ripLayout().replace('pfbidExample','pfbidNew').replace('Card update','Next update');
+ const previous=cw.process(r,{},posts(ripLayout()),100).next;
+ const shuffled=posts(foreign+ripLayout('/people/RipSociety/61594057028722/')+update);
+ a.equal(shuffled.posts.length,2);
+ const result=cw.process(r,previous,shuffled,200);
+ a.equal(result.events.length,1);a.match(result.events[0].url,/story_fbid=pfbidNew&id=61594057028722$/);
+ a.equal(cw.process(r,result.next,shuffled,300).events.length,0);
+});
+test('页面异常、权限不足和导航中断单独提示，不记录错误里的私密地址',async()=>{
+ for(const [err,expected] of [['Cannot access contents of url','网站访问权限'],['Frame was removed','正在跳转'],['','未返回结果'],['Other','未能执行页面检查']]){
+  const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32)};
+  await h.handle({op:'start',ids:['rip'],agree:true,minutes:2});h.data.data.states.rip.wait=Date.now()-25000;
+  h.context.chrome.scripting.executeScript=async()=>{if(err)throw Error(err+' PRIVATE_DATA');return [{}]};
+  await h.poll(1);
+  a.ok(h.data.data.states.rip.status.includes(expected));a.ok(!JSON.stringify(h.data.data).includes('PRIVATE_DATA'))
+ }
+ const page=new JSDOM('<h1>RipSociety</h1>',{url:r.url,runScripts:'outside-only'}).window;
+ try{
+   Object.defineProperty(page.document.body,'innerText',{get(){throw new TypeError('PRIVATE_DATA')}});
+   const result=page.eval('('+cw.inspect.toString()+')')(r);
+   a.match(result.error,/页面解析异常（TypeError）/);a.ok(!result.error.includes('PRIVATE_DATA'));
+ }finally{page.close()}
+});
+test('Chrome 首次没有结果时重读，恢复后不误报失败',async()=>{
+ const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32)};
+ await h.handle({op:'start',ids:['rip'],agree:true,minutes:2});await h.poll(1);
+ a.ok(h.data.data.states.rip.wait);a.equal(h.data.data.states.rip.fail,undefined);
+ h.seen[1]=view(r,ripLayout());await h.poll(1);
+ a.equal(h.data.data.states.rip.kind,'ok');a.equal(h.sent.length,0)
+});
