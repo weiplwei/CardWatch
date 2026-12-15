@@ -29,6 +29,9 @@ async function save(d){
   await chrome.action.setBadgeText({text:d.running?(bad?'!':'ON'):''});
 }
 const log=(d,text,url)=>{d.history.unshift({text,url,time:Date.now()});d.history.length=Math.min(d.history.length,60)};
+const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
+const cleanTitle=name=>String(name||'未命名群组').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,100);
+const groupSummary=g=>g?{title:g.title,suffix:String(g.chat).slice(-4),both:!!g.both}:null;
 async function telegram(token,method,body={}){
   if(!/^\d{5,16}:[A-Za-z0-9_-]{24,100}$/.test(token||'')) throw Error('请粘贴 BotFather 提供的完整 Token');
   let res;
@@ -41,32 +44,44 @@ async function telegram(token,method,body={}){
   if(!res.ok) throw Error(({401:'Token 无效',404:'Token 无效',403:'请先在 Telegram 启动机器人',409:'机器人已接入其他服务，请使用专用机器人',429:'请求过多，稍后再试'})[res.error_code]||'Telegram 请求失败');
   return res.result;
 }
-async function send(auth,e){
+async function send(auth,e,group=false){
   const text=e.text+(e.time?'\n'+new Date(e.time).toLocaleString('zh-CN',{hour12:false}):'');
   const label=e.url?.startsWith('https://p-bandai.com/')?(e.preorder?'查看预售商品':'查看预售列表'):
     e.url?.includes('walmart.ca/')?'打开商品':'查看 Facebook';
-  return telegram(auth.token,'sendMessage',{chat_id:auth.chat,text,link_preview_options:{is_disabled:true},
+  return telegram(auth.token,'sendMessage',{chat_id:group?auth.group.chat:auth.chat,text,link_preview_options:{is_disabled:true},
     ...(e.url?{reply_markup:{inline_keyboard:[[{text:label,url:e.url}]]}}:{})});
 }
 async function flush(d){
-  if(!d.queue.length || (d.retry||0)>Date.now())return;
+  if(!d.queue.length)return;
   const {auth}=await local.get('auth');
   if(!auth)return;
-  for(let i=0;d.queue.length && i<6;i++){
-    const item=d.queue[0];
+  const attempted=new Set(),failed=new Set();
+  for(let i=0;i<6;i++){
+    const index=d.queue.findIndex(x=>!failed.has(x.route||'private') && (!x.retryAt||x.retryAt<=Date.now()));
+    if(index<0)break;
+    const item=d.queue[index],route=item.route||'private',group=route!=='private';
+    if(group && route!==auth.group?.key){d.queue.splice(index,1);continue}
     if(item.preorder && (Date.now()-item.time>15*60000 || !d.states[item.source]?.notified?.includes(item.preorder))){
-      d.queue.shift();log(d,'已丢弃过期预售提醒');continue;
+      d.queue.splice(index,1);log(d,'已丢弃过期预售提醒');continue;
     }
     if(item.stock && (Date.now()-item.time>15*60000 || d.states[item.source]?.stock!=='in')){
-      d.queue.shift();log(d,'已丢弃过期库存提醒');continue;
+      d.queue.splice(index,1);log(d,'已丢弃过期库存提醒');continue;
     }
-    if(i) await new Promise(done=>setTimeout(done,1150));
+    if(attempted.has(route))await new Promise(done=>setTimeout(done,group?3050:1150));
+    attempted.add(route);
     try{
-      await send(auth,item);d.queue.shift();d.pushError='';d.retry=0;log(d,'已发送 · '+item.text.split('\n')[0],item.url);
-      await save(d);
-    }catch(e){d.pushError=e.message; d.retry=Date.now()+60000;break}
+      await send(auth,item,group);
+      d.queue.splice(index,1);log(d,(group?'群组':'私聊')+'已发送 · '+item.text.split('\n')[0],item.url);
+    }catch(e){
+      failed.add(route);
+      item.failure=(group?'群组':'私聊')+'发送失败 · '+e.message;
+      item.attempts=(item.attempts||0)+1;
+      item.retryAt=Date.now()+60000*Math.min(30,2**(item.attempts-1));
+    }
+    d.pushError=d.queue.find(x=>x.failure)?.failure||'';
+    await save(d);
   }
-  if(!d.queue.length)d.pushError='';
+  d.pushError=d.queue.find(x=>x.failure)?.failure||'';
   await save(d);
 }
 function matches(s,raw){
@@ -82,7 +97,7 @@ function matches(s,raw){
 }
 async function tabs(){return (await session.get('watchTabs')).watchTabs||{}}
 async function getTab(id){if(id)try{return await chrome.tabs.get(id)}catch{}}
-function record(d,s,r){
+async function record(d,s,r){
   const old=d.states[s.id]||{},now=Date.now();
   const {next,events}=CW.process(s,old,r,now);
   next.wait=0;
@@ -97,7 +112,14 @@ function record(d,s,r){
   if(s.bandai && r.closed?.length)d.queue=d.queue.filter(e=>!(e.source===s.id && r.closed.includes(e.preorder)));
   if(!d.queue.length)d.pushError='';
   if(old.status!==next.status||events.length)log(d,s.name+' · '+next.status,s.url);
-  for(const event of events)d.queue.push({...event,source:s.id,stock:r.state==='in',time:now});
+  if(events.length){
+    const {auth}=await local.get('auth');
+    // Freeze each audience at detection time. Diagnostics stay with the owner.
+    const g=!r.error && auth?.group;
+    const routes=g?(g.both?['private',g.key]:[g.key]):['private'];
+    for(const event of events)for(const route of routes)
+      d.queue.push({...event,route,source:s.id,stock:r.state==='in',time:now});
+  }
 }
 async function requestTab(d,s,map){
   const st=d.states[s.id]||={};
@@ -113,7 +135,7 @@ async function requestTab(d,s,map){
     }
     st.wait=Date.now();st.status='正在读取页面…';st.kind='loading';
     scheduleRead(map[s.id]);
-  }catch{record(d,s,{error:'无法打开标签页，请保持普通 Chrome 窗口开启'})}
+  }catch{await record(d,s,{error:'无法打开标签页，请保持普通 Chrome 窗口开启'})}
 }
 async function poll(tabId){
   const d=await read(); if(!d.running)return;
@@ -134,7 +156,7 @@ async function poll(tabId){
     setTimeout(()=>run(()=>poll(tabId)),10000);
     return;
   }
-  record(d,s,r||{error:'页面不可读，请检查网站权限或网络'});
+  await record(d,s,r||{error:'页面不可读，请检查网站权限或网络'});
   await save(d);await flush(d);
 }
 function scheduleRead(id){setTimeout(()=>run(()=>poll(id)),7500)}
@@ -170,7 +192,58 @@ async function handle(m){
   const d=await read(),{auth}=await local.get('auth');
   if(m.op==='view'){
     const {pending:p}=await session.get('pending');
-    return {d,bot:auth?.bot,pairing:!auth && p?.until>Date.now()?{bot:p.bot,code:p.code}:null};
+    const {pendingGroup:g}=await session.get('pendingGroup');
+    return {d,bot:auth?.bot,pairing:!auth && p?.until>Date.now()?{bot:p.bot,code:p.code}:null,
+      group:groupSummary(auth?.group),
+      pendingGroup:auth && g?.until>Date.now()?{command:g.command,...groupSummary(g.candidate)}:null};
+  }
+  if(m.op.startsWith('group')){
+    if(!auth?.chat)throw Error('请先完成 Telegram 私聊配对');
+    if(m.op==='groupCancel'){await session.remove('pendingGroup');return {}}
+    if(m.op==='groupRemove'){
+      delete auth.group;
+      d.queue=d.queue.filter(x=>!x.route||x.route==='private');
+      d.pushError=d.queue.find(x=>x.failure)?.failure||'';
+      await local.set({auth});await session.remove('pendingGroup');
+      log(d,'已解除群组，后续提醒发往私聊');await save(d);return {};
+    }
+    if(m.op==='groupMode'||m.op==='groupTest'){
+      if(!auth.group)throw Error('请先绑定群组');
+      if(m.op==='groupTest'){
+        await send(auth,{text:'✅ CardWatch 群组测试消息',time:Date.now()},true);
+      }else{
+        auth.group.both=!!m.both;await local.set({auth});
+      }
+      return {};
+    }
+    if(auth.group)throw Error('请先解除原群组');
+    if(m.op==='groupBegin'){
+      const command='/pair@'+auth.bot+' '+nonce();
+      await session.set({pendingGroup:{command,owner:auth.chat,until:Date.now()+600000}});
+      return {command};
+    }
+    const {pendingGroup:g}=await session.get('pendingGroup');
+    if(!g||g.owner!==auth.chat||g.command!==m.command||g.until<=Date.now())throw Error('命令已失效，请重新绑定群组');
+    if(m.op==='groupFind'){
+      const updates=await telegram(auth.token,'getUpdates',{limit:100,timeout:0,offset:-100});
+      const groups=new Map();
+      for(const {message:x} of updates){
+        if(!x || !['group','supergroup'].includes(x.chat?.type) || !Number.isSafeInteger(x.chat.id) || x.chat.id>=0 ||
+          x.from?.id!==auth.chat || x.sender_chat || x.forward_origin || x.forward_date || x.text?.trim()!==g.command)continue;
+        groups.set(x.chat.id,{title:cleanTitle(x.chat.title),chat:x.chat.id});
+      }
+      if(!groups.size)throw Error('未找到命令，请用已配对的本人账号在群内直接发送，不能匿名或转发。');
+      if(groups.size!==1){await session.remove('pendingGroup');throw Error('命令出现在多个群，请重新生成并只发送到一个群。')}
+      g.candidate=groups.values().next().value;await session.set({pendingGroup:g});return {};
+    }
+    if(m.op==='groupConfirm'){
+      if(!g.candidate)throw Error('请先查找并核对群名');
+      const group={...g.candidate,both:!!m.both,key:nonce()};
+      await send({...auth,group},{text:'✅ CardWatch 群组配对成功。今后的新帖、补货与预售提醒会发到本群。'},true);
+      await local.set({auth:{...auth,group}});await session.remove('pendingGroup');
+      log(d,'已绑定 Telegram 群组');await save(d);return {};
+    }
+    throw Error('未知的群组操作');
   }
   if(m.op==='cancel'){await session.remove('pending');return {}}
   if(m.op==='add'){
@@ -192,8 +265,9 @@ async function handle(m){
     log(d,'移出列表 · '+item.name);await save(d);return {};
   }
   if(m.op==='verify'){
+    if(auth)throw Error('请先解除当前配对');
     const bot=await telegram(m.token,'getMe');
-    const code=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
+    const code=nonce();
     const pending={token:m.token,code,bot:bot.username,until:Date.now()+600000};
     await session.set({pending});return {code,bot:bot.username};
   }
@@ -210,7 +284,7 @@ async function handle(m){
     d.pushError='';d.retry=0;log(d,'已配对 @'+a.bot);await save(d);return {};
   }
   if(m.op==='forget'){
-    await local.remove('auth');await session.remove('pending');
+    await local.remove('auth');await session.remove('pending');await session.remove('pendingGroup');
     d.running=false;d.queue=[];d.pushError='';d.retry=0;await chrome.alarms.clear('cw');await save(d);return {};
   }
   if(m.op==='test'){

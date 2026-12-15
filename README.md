@@ -1,12 +1,16 @@
 # CardWatch · 卡牌提醒
 
-在电脑上用 Chrome 检查卡牌新帖和补货，用 Telegram 私聊把提醒发到手机。扩展界面为简体中文。无需配置服务器。
+在电脑上用 Chrome 检查卡牌新帖、补货和预售，通过 Telegram 发到本人私聊或一个群组，也可同时发送。扩展界面为简体中文。无需配置服务器。
 
 **[下载 v1.2.0 试用包](https://github.com/weiplwei/CardWatch/releases/download/v1.2.0/CardWatch-v1.2.0.zip)** · [安装与升级](安装与使用.md) · [反馈问题](https://github.com/weiplwei/CardWatch/issues/new/choose)
 
 ## 已安装旧版
 
 暂停监控，解压新版，将新 `CardWatch` 目录里的 6 个文件覆盖到原来加载的目录，保持原路径。进入 `chrome://extensions/` 点击 CardWatch 的重新加载按钮，然后重新打开面板并启动。请勿先卸载，卸载会清除本机配对和记录。
+
+## 和朋友一起接收提醒
+
+先完成本人私聊配对，把同一个机器人添加到群组。点面板的「绑定 Telegram 群组」，用已配对账号在群里发送面板生成的整行命令。点「查找群组」，核对群名再确认。默认只向群组发送后续新帖、补货和预售提醒，勾选「同时发给我」可保留一份私聊。验证与读取异常仅通知本人。群成员无需安装扩展，也不需要 Token。
 
 ## 添加监控
 

@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let code='',loaded=false,wasRunning=false;
+let code='',loaded=false,wasRunning=false,groupCopy=false;
 const live=!!globalThis.chrome?.runtime?.id && location.protocol==='chrome-extension:';
 const clock=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false});
 function el(tag,cls,text){const node=document.createElement(tag);node.className=cls;node.textContent=text;return node}
@@ -61,7 +61,21 @@ bind('addTarget',async()=>{
   show('actionMsg','已加入列表，点击「'+$('start').textContent+'」启用新目标。',true);
 },'addMsg');
 async function refresh(){
-  const {d,bot,pairing}=await rpc('view');
+  const {d,bot,pairing,group,pendingGroup}=await rpc('view');
+  $('groupBegin').hidden=!!group||!!pendingGroup;
+  $('groupWizard').hidden=!pendingGroup;
+  $('groupReady').hidden=!group;
+  $('groupCheck').hidden=!pendingGroup?.title;
+  $('groupFind').hidden=!!pendingGroup?.title;
+  const command=pendingGroup?.command||'';
+  if($('groupCommand').value!==command){
+    $('groupCommand').value=command;$('groupBoth').checked=false;
+  }
+  $('checkName').textContent=pendingGroup?.title?'目标群 · '+pendingGroup.title+'（尾号 '+pendingGroup.suffix+'）':'';
+  groupCopy=!!group?.both;
+  $('groupName').textContent=group?'群组 · '+group.title+'（尾号 '+group.suffix+'）':'';
+  $('groupSummary').textContent=groupCopy?'发送给群组和本人':'新帖、补货和预售只发群组';
+  $('groupMode').textContent=groupCopy?'改为只发群组':'同时发给我';
   const next=CW.all(d);
   for(const s of current)if(!next.some(x=>x.id===s.id))$('row-'+s.id)?.remove();
   for(const s of next)if(!$('row-'+s.id)){addRow(s);$('enable'+s.id).checked=d.enabled.includes(s.id)}
@@ -107,7 +121,22 @@ bind('verify',async()=>{
 bind('back',async()=>{await rpc('cancel');code=''});
 bind('pair',async()=>{await rpc('pair',{code});code='';$('code').textContent='';return '测试消息已发出，请确认 iPhone 收到提醒。'});
 bind('test',async()=>{await rpc('test');return '已发送，请检查 Telegram。'});
-bind('forget',async()=>{if(confirm('将暂停监控并清除本地配对和待发消息，确定继续？')){await rpc('forget');return '已解除配对。'}});
+bind('forget',async()=>{if(confirm('将暂停监控并清除本人、群组配对和待发消息，确定继续？')){await rpc('forget');return '已解除配对。'}});
+$('groupCommand').onclick=()=>$('groupCommand').select();
+bind('groupBegin',async()=>{await rpc('groupBegin');return '点击命令可全选，复制到目标群。'});
+bind('groupCancel',async()=>{await rpc('groupCancel')});
+bind('groupFind',async()=>{await rpc('groupFind',{command:$('groupCommand').value});return '已找到，请先核对群名。'});
+bind('groupConfirm',async()=>{
+  await rpc('groupConfirm',{command:$('groupCommand').value,both:$('groupBoth').checked});
+  return '已绑定，测试消息已发到该群。';
+});
+bind('groupTest',async()=>{await rpc('groupTest');return '已向绑定群发送测试消息。'});
+bind('groupMode',async()=>{await rpc('groupMode',{both:!groupCopy});return '后续提醒接收方式已更新。'});
+bind('groupRemove',async()=>{
+  if(confirm('解除群组并取消待发群消息？后续提醒将发给本人。')){
+    await rpc('groupRemove');return '已恢复本人私聊提醒。';
+  }
+});
 bind('start',async()=>{
   const selected=current.filter(s=>$('enable'+s.id).checked);
   if(!$('agree').checked)throw Error('请先确认监控范围和网站许可');

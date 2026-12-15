@@ -68,7 +68,7 @@ test('模拟完整配对、私聊校验、启动、失败重试、暂停与解�
  await op('start',{agree:true,minutes:5,ids:['poke','rip','v9','v10']});a.equal(h.created.length,4);
  h.seen[1]={posts:[{id:'abc'}]};await h.poll(1);a.equal(h.sent.length,1);
  h.seen[3]={state:'in',seller:'Walmart',price:'$30'};h.context.offline=true;await h.poll(3);
- a.equal(h.data.data.queue.length,1);h.context.offline=false;h.data.data.retry=0;await h.tick();
+ a.equal(h.data.data.queue.length,1);h.context.offline=false;h.data.data.queue[0].retryAt=0;await h.tick();
  a.equal(h.sent.length,2);a.ok(h.sent[1].text.includes('自营'));a.equal(h.data.data.queue.length,0);
  await op('stop');await h.poll(4);a.equal(h.data.data.running,false);await op('forget');a.ok(!h.data.auth)
 });
@@ -275,4 +275,79 @@ test('预售已结束时丢弃断网积压，撤销网站权限后不再打开�
  await h.handle(start);h.seen[1]=view(bandai,seriesPage(product('N12','PRE-ORDER CLOSED')));await h.poll(1);
  a.equal(h.data.data.queue.length,0);a.equal(h.sent.length,0);
  delete h.sessionData.watchTabs;granted=false;await h.tick();a.equal(h.created.length,1);a.match(h.data.data.states[id].status,/未授权/);
+});
+function groupHarness(){
+ const h=harness();
+ h.data.auth={chat:12,bot:'TestBot',token:'123456:'+'a'.repeat(32)};
+ return h;
+}
+async function prepareGroup(h){
+ const {command}=await h.handle({op:'groupBegin'});
+ a.match(command,/^\/pair@TestBot [a-f0-9]{12}$/);
+ const message={chat:{id:-100999,type:'supergroup',title:'Card Group'},from:{id:12},text:command};
+ h.updates.push({message});await h.handle({op:'groupFind',command});
+ const {pendingGroup}=await h.handle({op:'view'});
+ a.equal(pendingGroup.title,'Card Group');a.equal(h.sent.length,0);return command;
+}
+test('群组只有已配对主人可绑定，阻止其他人、私聊、频道、匿名转发和过期命令',async()=>{
+ const h=groupHarness();
+ const {command}=await h.handle({op:'groupBegin'});
+ const msg={chat:{id:-99,type:'group',title:'Group'},from:{id:12},text:command};
+ for(const mod of [{from:{id:13}},{chat:{type:'private',id:12}},{chat:{type:'channel',id:-99}},{sender_chat:{}},{forward_origin:{}},{text:'wrong'}])h.updates.push({message:{...msg,...mod}});
+ await a.rejects(h.handle({op:'groupFind',command}));a.equal(h.sent.length,0);
+ h.updates.push({message:msg});h.sessionData.pendingGroup.until=0;
+ await a.rejects(h.handle({op:'groupFind',command}));a.ok(!h.data.auth.group);
+});
+test('确认群名才发测试消息，默认只向群发送新提醒，解除群绑定后恢复私聊',async()=>{
+ const h=groupHarness(),command=await prepareGroup(h);
+ await h.handle({op:'groupConfirm',command,both:false});a.equal(h.sent[0].chat_id,-100999);
+ const start={op:'start',ids:['v9'],agree:true,minutes:2};
+ await h.handle(start);h.seen[1]={state:'in',seller:'Walmart'};await h.poll(1);
+ a.deepEqual(h.sent.map(x=>x.chat_id),[-100999,-100999]);
+ const state=await h.handle({op:'view'});a.ok(!JSON.stringify(state).includes('123456:'));a.equal(state.group.title,'Card Group');
+ await h.handle({op:'groupRemove'});a.equal(h.data.auth.chat,12);a.ok(!h.data.auth.group);
+ await h.handle(start);h.seen[1]={state:'out'};await h.poll(1);
+ await h.handle(start);h.seen[1]={state:'in'};await h.poll(1);a.equal(h.sent.at(-1).chat_id,12);
+});
+test('群和私聊独立投递，失败只重试失败的群，解除后移除群待发消息',async()=>{
+ const h=groupHarness(),command=await prepareGroup(h);
+ await h.handle({op:'groupConfirm',command,both:true});h.sent.length=0;
+ const base=h.context.fetch;let blocked=true;
+ h.context.fetch=async(url,opts)=>{
+   if(blocked&&JSON.parse(opts.body).chat_id===-100999)return {json:async()=>({ok:false,error_code:403})};
+   return base(url,opts)
+ };
+ const start={op:'start',ids:['v9'],agree:true,minutes:2};
+ await h.handle(start);h.seen[1]={state:'in',seller:'Walmart'};await h.poll(1);
+ a.deepEqual(h.sent.map(x=>x.chat_id),[12]);a.equal(h.data.data.queue.length,1);
+ blocked=false;h.data.data.queue[0].retryAt=0;
+ await h.tick();a.deepEqual(h.sent.map(x=>x.chat_id),[12,-100999]);a.equal(h.data.data.queue.length,0);
+ await h.handle(start);h.seen[1]={state:'out'};await h.poll(1);
+ blocked=true;await h.handle(start);h.seen[1]={state:'in'};await h.poll(1);
+ a.equal(h.data.data.queue.length,1);await h.handle({op:'groupRemove'});a.equal(h.data.data.queue.length,0);
+});
+test('群组面板按顺序生成命令、核对群名、发送测试、切换双发并解除',async()=>{
+ const h=groupHarness(), b=new JSDOM(read('index.html'),{url:'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html',runScripts:'outside-only'}).window;
+ try{
+   b.chrome={runtime:{id:'test',sendMessage:async m=>({ok:true,...await h.handle(m)})}};
+   b.confirm=()=>true;
+   b.eval(read('core.js')+'\n'+read('panel.js'));await new Promise(resolve=>setImmediate(resolve));
+   const ui=id=>b.document.getElementById(id);
+   await ui('groupBegin').onclick();const text=ui('groupCommand').value;
+   a.match(text,/^\/pair@TestBot /);a.ok(ui('groupCheck').hidden);
+   h.updates.push({message:{from:{id:12},text,chat:{id:-912345,type:'group',title:'<Team>'}}});
+   await ui('groupFind').onclick();a.equal(ui('groupCheck').hidden,false);
+   a.match(ui('checkName').textContent,/<Team>/);a.equal(h.sent.length,0);
+   await ui('groupConfirm').onclick();a.equal(h.sent.length,1);a.equal(ui('groupReady').hidden,false);
+   await ui('groupMode').onclick();a.equal(h.data.auth.group.both,true);
+   await ui('groupTest').onclick();a.equal(h.sent[1].chat_id,-912345);
+   await ui('groupRemove').onclick();a.equal(ui('groupReady').hidden,true);a.equal(h.data.auth.chat,12)
+ }finally{b.close()}
+});
+test('群发送受限不会保存失败绑定，异常消息仅私发，重复确认无效',async()=>{
+ const h=groupHarness(),command=await prepareGroup(h);
+ h.context.offline=true;await a.rejects(h.handle({op:'groupConfirm',command}));a.ok(!h.data.auth.group);
+ h.context.offline=false;await h.handle({op:'groupConfirm',command});await a.rejects(h.handle({op:'groupConfirm',command}));
+ await h.handle({op:'start',ids:['rip'],agree:true,minutes:2});
+ h.seen[1]={error:'需要验证',hold:true};await h.poll(1);a.deepEqual(h.sent.map(s=>s.chat_id),[-100999,12]);
 });

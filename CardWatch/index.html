@@ -20,7 +20,7 @@
 <div class="settings">
 <label>检查间隔 <select id="minutes"><option value="2">2 分钟</option><option selected value="5">5 分钟</option><option value="10">10 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option></select></label>
 <span class="mute">按上次读取时间计算，约有 1 分钟偏差</span></div>
-<div class="foot"><label class="note"><input type="checkbox" id="agree"><span>我已确认有权定时读取勾选的页面。将在 Chrome 打开专用标签页，仅向配对的 Telegram 私聊发送提醒与链接。<a href="https://about.fb.com/news/2021/04/how-we-combat-scraping/" target="_blank" rel="noopener">Meta 说明</a> · <a href="https://www.walmart.ca/en/help/article/terms-of-use/e4f09ed615244a33b8493381499a07e1" target="_blank" rel="noopener">Walmart 条款</a></span></label>
+<div class="foot"><label class="note"><input type="checkbox" id="agree"><span>我已确认有权定时读取勾选的页面。将在 Chrome 打开专用标签页，向已绑定的 Telegram 私聊或群组发送提醒与链接。<a href="https://about.fb.com/news/2021/04/how-we-combat-scraping/" target="_blank" rel="noopener">Meta 说明</a> · <a href="https://www.walmart.ca/en/help/article/terms-of-use/e4f09ed615244a33b8493381499a07e1" target="_blank" rel="noopener">Walmart 条款</a></span></label>
 <button id="start" class="primary">启动监控</button><div id="actionMsg" role="status"></div></div></section>
 <section><div class="sectionhead"><h2>最近动态</h2><span id="queue" class="mute"></span></div><div id="events">启动后会在这里记录状态变化和推送结果。</div></section>
 </div><aside>
@@ -34,7 +34,31 @@
 <p class="small">Token 仅用于请求 Telegram，配对后保存在当前 Chrome 扩展的本机存储中，未额外加密。请勿共享电脑账户。</p>
 </div>
 <div hidden id="pairing"><p>用 iPhone 私聊 <a id="botlink" target="_blank" rel="noopener"></a>，点「开始」并发送下方配对码。10 分钟内有效。</p><strong id="code"></strong><button id="pair" class="primary">确认配对并发测试消息</button><button id="back" class="link">重新输入 Token</button></div>
-<div hidden id="connected"><p id="bot"></p><button id="test" class="outline">发送测试消息</button> <button class="link" id="forget">解除配对</button></div>
+<div hidden id="connected">
+<p id="bot"></p><button id="test" class="outline">测试私聊</button> <button class="link" id="forget">解除全部配对</button>
+<div class="groupBox">
+<button id="groupBegin" class="primary">＋ 绑定 Telegram 群组</button>
+<div id="groupWizard" hidden>
+<b>绑定一个群组</b>
+<p>将上方机器人添加到目标群。用已配对的账号在群内直接发送以下整行命令。10 分钟内有效，请勿匿名或转发。</p>
+<input readonly id="groupCommand" aria-label="群组配对命令">
+<button id="groupFind" class="primary">查找群组</button>
+<div id="groupCheck" hidden>
+<strong id="checkName"></strong>
+<p>请核对群名。确认后将向该群发送测试消息，后续所有启用目标的提醒、备注和链接会对群成员可见。</p>
+<label><input id="groupBoth" type="checkbox">同时发给我</label>
+<button id="groupConfirm" class="primary">确认绑定并发送群测试</button>
+</div>
+<button class="link" id="groupCancel">取消绑定流程</button>
+</div>
+<div id="groupReady" hidden>
+<b id="groupName"></b>
+<p id="groupSummary"></p>
+<button id="groupMode" class="link"></button>
+<div><button id="groupTest">测试群消息</button> <button id="groupRemove" class="remove">解除群组</button></div>
+</div>
+<p class="small">登录与监控异常只发给本人。解除群组后恢复私聊提醒。</p>
+</div></div>
 <div id="msg" role="status"></div>
 </div></section>
 <section class="tips"><h2>保持提醒在线</h2>
