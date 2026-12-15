@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "CardWatch · 卡牌提醒",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "120",
-  "description": "在本机查看两位 Facebook 发布者的新帖与 Walmart Canada 自营补货，通过 Telegram 私聊提醒。",
+  "description": "在本机跟踪 Facebook 主页新帖与 Walmart Canada 自营补货，通过 Telegram 私聊提醒。",
   "permissions": ["storage", "alarms", "scripting"],
   "host_permissions": ["https://www.facebook.com/*","https://www.walmart.ca/*","https://api.telegram.org/*"],
   "background": {"service_worker": "worker.js"},

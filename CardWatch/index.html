@@ -8,7 +8,13 @@
 <div id="preview" hidden>这是离线预览。请在 Chrome 扩展管理页加载 CardWatch 文件夹，再打开扩展面板操作。</div>
 <div class="headline"><div><p class="kicker">CARD WATCH &nbsp; / &nbsp; CANADA</p><h1>卡牌监控</h1><p id="summary">Facebook 全部新帖 · Walmart Canada 自营补货</p></div><button id="stop" class="outline" hidden>暂停监控</button></div>
 <div class="grid"><div>
-<section><div class="sectionhead"><h2>监控列表</h2><span class="mute">点名称查看页面 ↗</span></div>
+<section><div class="sectionhead"><h2>监控列表</h2><button id="toggleAdd" aria-expanded="false" aria-controls="adding">＋ 添加监控</button></div>
+<div id="adding" hidden>
+<label for="targetUrl">Facebook 主页或 Walmart.ca 商品链接</label>
+<input id="targetUrl" type="url" inputmode="url" autocomplete="off" placeholder="粘贴 https://… 链接">
+<div class="newTarget"><input id="targetName" maxlength="80" aria-label="备注名称" placeholder="备注名称（可选）"><button id="addTarget" class="primary">加入列表</button></div>
+<div class="small">仅支持主页和商品详情页。暂不支持群组、单条帖子和其他商城。</div>
+<div role="status" id="addMsg"></div></div>
 <div id="rows"></div>
 <div class="settings">
 <label>检查间隔 <select id="minutes"><option value="2">2 分钟</option><option selected value="5">5 分钟</option><option value="10">10 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option></select></label>

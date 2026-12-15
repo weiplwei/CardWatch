@@ -10,24 +10,56 @@ async function rpc(op,fields={}){
   return r;
 }
 function bind(id,task,dest='msg'){
-  $(id).onclick=async()=>{
-    $(id).disabled=true;show(dest,'处理中…');
+  const button=$(id);
+  button.onclick=async()=>{
+    button.disabled=true;show(dest,'处理中…');
     try{const result=await task();show(dest,result||'',true);await refresh()}
     catch(e){show(dest,e.message)}
-    finally{$(id).disabled=false}
+    finally{button.disabled=false}
   };
 }
-for(const s of CW.sources){
+let current=CW.sources;
+function addRow(s){
   const row=el('div','row',''),check=el('input','',''),info=el('div','info','');
   check.id='enable'+s.id;check.type='checkbox';check.checked=true;check.setAttribute('aria-label',s.name);
   const btn=el('button','link',s.name);btn.id='open'+s.id;
   const status=el('div','state','未检查');status.id=s.id;
-  info.append(btn,el('div','mute',s.sku?'Walmart 自营 · '+s.sku:'Facebook · 全部新帖'));
-  row.append(check,el('div',s.sku?'icon box':'icon',s.sku?'V'+s.vol:'f'),info,status);$('rows').append(row);
+  info.append(btn,el('div','mute',s.sku?'仅提醒自营 · '+s.sku:'Facebook · 全部新帖'));
+  row.id='row-'+s.id;
+  row.append(check,el('div',s.sku?'icon box':'icon',s.sku?(s.vol?'V'+s.vol:'W'):'f'),info,status);$('rows').append(row);
+  btn.title=s.url;
+  if(s.custom){
+    const remove=el('button','remove','移除');remove.id='remove-'+s.id;
+    info.lastChild.append(remove);
+    bind(remove.id,async()=>{
+      if(!confirm('从列表移除「'+s.name+'」并停止其提醒？'))return;
+      await rpc('remove',{id:s.id});return '已移除，可关闭对应标签页。';
+    },'actionMsg');
+  }
   bind(btn.id,async()=>{await rpc('focus',{id:s.id})},'actionMsg');
 }
+current.forEach(addRow);
+function toggleAdd(open){
+  $('adding').hidden=!open;
+  $('toggleAdd').setAttribute('aria-expanded',String(open));
+  $('toggleAdd').textContent=open?'收起':'＋ 添加监控';
+  if(open)$('targetUrl').focus();
+}
+$('toggleAdd').onclick=()=>toggleAdd($('adding').hidden);
+bind('addTarget',async()=>{
+  const {id}=await rpc('add',{url:$('targetUrl').value,name:$('targetName').value});
+  await refresh();
+  $('enable'+id).checked=true;
+  $('targetUrl').value='';$('targetName').value='';
+  toggleAdd(false);
+  show('actionMsg','已加入列表，点击「'+$('start').textContent+'」启用新目标。',true);
+},'addMsg');
 async function refresh(){
   const {d,bot,pairing}=await rpc('view');
+  const next=CW.all(d);
+  for(const s of current)if(!next.some(x=>x.id===s.id))$('row-'+s.id)?.remove();
+  for(const s of next)if(!$('row-'+s.id)){addRow(s);$('enable'+s.id).checked=d.enabled.includes(s.id)}
+  current=next;
   if(pairing && !code){
     code=pairing.code;$('code').textContent=code;$('botlink').textContent='@'+pairing.bot;
     $('botlink').href='https://t.me/'+pairing.bot+'?start='+code;
@@ -35,7 +67,7 @@ async function refresh(){
   if(bot)code='';
   if(!loaded||wasRunning!==d.running){
     $('minutes').value=d.minutes;$('agree').checked=d.running;
-    for(const s of CW.sources)$('enable'+s.id).checked=d.enabled.includes(s.id);
+    for(const s of current)$('enable'+s.id).checked=d.enabled.includes(s.id);
     loaded=true;wasRunning=d.running;
   }
   const n=d.enabled.filter(id=>d.states[id]?.kind==='warn').length;
@@ -46,11 +78,11 @@ async function refresh(){
   $('setup').hidden=!!bot||!!code;$('pairing').hidden=!code;$('connected').hidden=!bot;
   $('bot').textContent=bot?'私聊 @'+bot:'';
   $('queue').textContent=(d.pushError||'')+(d.queue.length?' · 待发 '+d.queue.length:'');
-  for(const s of CW.sources){
+  for(const s of current){
     const st=d.states[s.id],holder=$(s.id);
     const active=d.enabled.includes(s.id);
     const overdue=d.running&&active&&st&&!st.hold&&((st.wait && Date.now()-st.wait>125000)||(!st.wait && st.due && Date.now()-st.due>125000));
-    holder.replaceChildren(el('div',overdue?'warn':active?st?.kind||'':'',!active?'未启用':overdue?'检查延迟，请重试':st?.status||'未检查'));
+    holder.replaceChildren(el('div',overdue?'warn':active?st?.kind||'':'',!active?($('enable'+s.id).checked?'待应用':'未启用'):overdue?'检查延迟，请重试':st?.status||'未检查'));
     if(st?.checked&&active)holder.append(el('div','mute','上次检查 '+clock(st.checked)));
   }
   if(d.history.length){
@@ -71,7 +103,7 @@ bind('pair',async()=>{await rpc('pair',{code});code='';$('code').textContent='';
 bind('test',async()=>{await rpc('test');return '已发送，请检查 Telegram。'});
 bind('forget',async()=>{if(confirm('将暂停监控并清除本地配对和待发消息，确定继续？')){await rpc('forget');return '已解除配对。'}});
 bind('start',async()=>{
-  await rpc('start',{ids:CW.sources.filter(s=>$('enable'+s.id).checked).map(s=>s.id),minutes:Number($('minutes').value),agree:$('agree').checked});
+  await rpc('start',{ids:current.filter(s=>$('enable'+s.id).checked).map(s=>s.id),minutes:Number($('minutes').value),agree:$('agree').checked});
   return '已启动。请查看每项的读取结果。';
 },'actionMsg');
 bind('stop',async()=>{await rpc('stop');return '已暂停，专用标签页可以关闭。'},'actionMsg');

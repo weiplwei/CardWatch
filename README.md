@@ -2,7 +2,15 @@
 
 在电脑上用 Chrome 检查卡牌新帖和补货，用 Telegram 私聊把提醒发到手机。扩展界面为简体中文。无需配置服务器。
 
-**[下载 v1.0.0 试用包](https://github.com/weiplwei/CardWatch/releases/download/v1.0.0/CardWatch-v1.0.0.zip)** · [详细安装步骤](安装与使用.md) · [反馈问题](https://github.com/weiplwei/CardWatch/issues/new/choose)
+**[下载 v1.1.0 试用包](https://github.com/weiplwei/CardWatch/releases/download/v1.1.0/CardWatch-v1.1.0.zip)** · [安装与升级](安装与使用.md) · [反馈问题](https://github.com/weiplwei/CardWatch/issues/new/choose)
+
+## 已安装旧版
+
+暂停监控，解压新版，将新 `CardWatch` 目录里的 6 个文件覆盖到原来加载的目录，保持原路径。进入 `chrome://extensions/` 点击 CardWatch 的重新加载按钮，然后重新打开面板并启动。请勿先卸载，卸载会清除本机配对和记录。
+
+## 添加监控
+
+在「监控列表」点「＋ 添加监控」，粘贴 Facebook 主页或 Walmart.ca 商品详情页的 HTTPS 链接，按需填写备注。点击「加入列表」，检查勾选后点「应用设置并重新检查」或「启动监控」。可移除自定义目标，预设目标可以取消勾选。暂不支持其他网站、群组和单帖。
 
 ## 第一次使用
 
@@ -16,10 +24,10 @@
 
 | 目标 | 什么时候收到通知 |
 | --- | --- |
-| [Poke TCG Alerts](https://www.facebook.com/Poketcgalerts) 和 [RipSociety](https://www.facebook.com/profile.php?id=61594057028722) | 首次只记录已有帖子，之后对新识别的帖子发送原帖链接。不限关键词，不追踪评论。 |
+| [Poke TCG Alerts](https://www.facebook.com/Poketcgalerts) 和 [RipSociety](https://www.facebook.com/profile.php?id=61594057028722) | 首次只记录已有帖子，之后发送新帖链接。没有永久链接时按可识别的作者和正文去重，提醒附主页链接。不限关键词，不追踪评论。 |
 | [One Piece Illustration Box Vol. 9](https://www.walmart.ca/en/ip/seort/5FLX7OXLF5G0) 和 [Vol. 10](https://www.walmart.ca/en/ip/seort/160ANQXN7ZV7) | 英文商品页的主报价为 Walmart 自营且可加入购物车时提醒。过滤第三方卖家。首次发现有货也会提醒。 |
 
-这四个目标已预设，可分别勾选。默认每 5 分钟检查一次。短时补货、隐藏报价、主页排序、页面改版、登录限制和浏览器休眠都可能导致漏报。出现身份验证时，该项会暂停，需在电脑上处理。扩展不会自动下单。
+这四个目标已预设，可分别勾选。默认每 5 分钟检查一次。短时补货、隐藏报价、主页排序、页面改版、登录限制和浏览器休眠都可能导致漏报。按正文识别时，编辑、截断或相同正文也可能引起误报或漏报。出现身份验证时，该项会暂停，需在电脑上处理。扩展不会自动下单。
 
 **试用状态**　离线模拟测试已覆盖配对、筛选、去重和重试。真实推送和长期运行仍需试用验证。请先用「发送测试消息」验证手机通知，再检查每项的「上次检查」。遇到问题欢迎提交反馈。
 

@@ -1,3 +1,9 @@
+#toggleAdd{background:#e2f2e8;color:#10553d;padding:6px 12px;font-weight:600;border-color:#cde4d5}
+#adding{padding:16px 23px;border-bottom:1px solid #dfe6df;background:#f7faf7}
+#targetUrl{margin:6px 0 10px;width:100%}
+.newTarget{display:flex;gap:10px;margin-bottom:8px}.newTarget input{min-width:0;flex:1}.newTarget button{width:auto}
+#addMsg,.remove{color:#a14d17;font-size:12px}.remove{padding:0;margin-left:9px;background:none;border:none}
+.info,.state{overflow-wrap:anywhere}
 *{box-sizing:border-box} [hidden]{display:none!important}
 body{margin:0;background:#f3f5f2;color:#1a302b;font:14px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}
 .wrap{width:min(1100px,94%);margin:auto}header{background:white;border-bottom:1px solid #dce3de}

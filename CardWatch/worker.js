@@ -2,7 +2,26 @@ importScripts('core.js');
 const local=chrome.storage.local, session=chrome.storage.session;
 const secured=local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
 const init=()=>({running:false,states:{},queue:[],history:[],minutes:5,enabled:CW.sources.map(x=>x.id)});
-const read=async()=>{await secured;return (await local.get('data')).data||init()};
+const read=async()=>{
+  await secured;
+  const d=(await local.get('data')).data||init();
+  if(!d.sellerRevision){
+    // Older out-of-stock records had no verified seller. Never present those
+    // prices as first-party when the extension starts after an upgrade.
+    for(const s of CW.all(d).filter(s=>s.sku)){
+      const st=d.states[s.id];
+      if(st?.stock==='out'||st?.stock==='other'){
+        st.status='等待重新核对卖家';st.kind='loading';st.due=0;
+      }
+      for(const h of d.history){
+        if(h.url===s.url && /^.* · (缺货|已过滤第三方)/.test(h.text))
+          h.text=h.text.replace(/ · CA\$[\d,.]+$/,'')+'（旧版记录）';
+      }
+    }
+    d.sellerRevision=1;
+  }
+  return d;
+};
 async function save(d){
   await local.set({data:d});
   const bad=d.pushError||d.enabled.some(id=>d.states[id]?.kind==='warn');
@@ -47,11 +66,12 @@ async function flush(d){
 }
 function matches(s,raw){
   try{
-    const u=new URL(raw),path=u.pathname.toLowerCase().replace(/\/+$/,'');
+    const u=new URL(raw),path=u.pathname.toLowerCase().replace(/\/+$/,'').replace(/\/posts$/,'');
     if(u.origin!==new URL(s.url).origin)return false;
     return s.sku ? path.endsWith('/'+s.sku.toLowerCase()) && path.includes('/ip/') :
-      path==='/'+s.user || path==='/'+s.uid || path.endsWith('/'+s.uid) ||
-      path==='/profile.php' && u.searchParams.get('id')===s.uid;
+      !!((s.user && path==='/'+s.user) || (s.uid && (path==='/'+s.uid ||
+      path.startsWith('/people/') && path.endsWith('/'+s.uid) ||
+      path==='/profile.php' && u.searchParams.get('id')===s.uid)));
   }catch{return false}
 }
 async function tabs(){return (await session.get('watchTabs')).watchTabs||{}}
@@ -86,7 +106,7 @@ async function requestTab(d,s,map){
 }
 async function poll(tabId){
   const d=await read(); if(!d.running)return;
-  const map=await tabs(),s=CW.sources.find(x=>map[x.id]===tabId);
+  const map=await tabs(),s=CW.all(d).find(x=>map[x.id]===tabId);
   if(!s || !d.enabled.includes(s.id))return;
   const st=d.states[s.id]; if(!st?.wait && !st?.hold)return;
   const tab=await getTab(tabId);
@@ -97,14 +117,20 @@ async function poll(tabId){
     const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:CW.inspect,args:[s]});
     r=result;
   }catch{}
-  record(d,s,r||{error:'页面不可读，请检查网站权限、登录或网络'});
+  if(!s.sku && r?.error && !r.hold && st.wait && Date.now()-st.wait<17000){
+    st.status='等待帖子加载，稍后再读…';
+    await save(d);
+    setTimeout(()=>run(()=>poll(tabId)),10000);
+    return;
+  }
+  record(d,s,r||{error:'页面不可读，请检查网站权限或网络'});
   await save(d);await flush(d);
 }
 function scheduleRead(id){setTimeout(()=>run(()=>poll(id)),7500)}
 async function tick(){
   const d=await read(); if(!d.running)return;
   const map=await tabs(),later=[];
-  for(const s of CW.sources){
+  for(const s of CW.all(d)){
     if(!d.enabled.includes(s.id))continue;
     const st=d.states[s.id]||={};
     const t=await getTab(map[s.id]);
@@ -130,6 +156,24 @@ async function handle(m){
     return {d,bot:auth?.bot,pairing:!auth && p?.until>Date.now()?{bot:p.bot,code:p.code}:null};
   }
   if(m.op==='cancel'){await session.remove('pending');return {}}
+  if(m.op==='add'){
+    const item=CW.parseSource(m.url,m.name,CW.all(d));
+    d.custom=[...(d.custom||[]),item];
+    log(d,'加入列表 · '+item.name,item.url);
+    await save(d);return {id:item.id};
+  }
+  if(m.op==='remove'){
+    const item=d.custom?.find(s=>s.id===m.id);
+    if(!item)throw Error('预设目标可通过取消勾选停用');
+    d.custom=d.custom.filter(s=>s.id!==m.id);
+    d.enabled=d.enabled.filter(id=>id!==m.id);
+    d.queue=d.queue.filter(x=>x.source!==m.id);
+    if(!d.queue.length)d.pushError='';
+    delete d.states[m.id];
+    const map=await tabs();delete map[m.id];await session.set({watchTabs:map});
+    if(!d.enabled.length){d.running=false;await chrome.alarms.clear('cw')}
+    log(d,'移出列表 · '+item.name);await save(d);return {};
+  }
   if(m.op==='verify'){
     const bot=await telegram(m.token,'getMe');
     const code=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -157,7 +201,7 @@ async function handle(m){
     await send(auth,{text:'✅ CardWatch 测试消息 · 手机通知通道正常',time:Date.now()});return {};
   }
   if(m.op==='focus'){
-    const s=CW.sources.find(x=>x.id===m.id);if(!s)return {};
+    const s=CW.all(d).find(x=>x.id===m.id);if(!s)return {};
     const t=await getTab((await tabs())[s.id]);
     if(t && (matches(s,t.url)||t.url?.startsWith(new URL(s.url).origin+'/blocked')||t.url?.startsWith('https://www.facebook.com/login'))){
       await chrome.windows.update(t.windowId,{focused:true});await chrome.tabs.update(t.id,{active:true});
@@ -177,7 +221,7 @@ async function handle(m){
   if(m.op==='start'){
     if(!auth)throw Error('请先完成 Telegram 配对');
     if(!m.agree)throw Error('请先确认监控范围和网站许可');
-    const enabled=CW.sources.filter(s=>m.ids.includes(s.id)).map(s=>s.id);
+    const enabled=CW.all(d).filter(s=>m.ids.includes(s.id)).map(s=>s.id);
     if(!enabled.length)throw Error('至少选择一个监控目标');
     d.enabled=enabled; d.minutes=[2,5,10,15,30].includes(m.minutes)?m.minutes:5;
     d.running=true;d.queue=d.queue.filter(e=>enabled.includes(e.source));

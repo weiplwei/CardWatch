@@ -93,3 +93,109 @@ test('网络不通期间售罄的商品不补发过期提醒',async()=>{
  h.seen[1]={state:'in'};await h.poll(1);a.equal(h.data.data.queue.length,1);await h.handle(start);
  h.seen[1]={state:'out'};await h.poll(1);a.equal(h.data.data.queue.length,0);a.equal(h.sent.length,0)
 });
+test('已登录布局的第一个标题是 Facebook，两个目标的帖子仍应可读',()=>{
+  for(const [s,href] of [[p,'/Poketcgalerts/posts/pfbidONE'],[r,'/permalink.php?story_fbid=pfbidTWO&id=61594057028722']]){
+    const html='<h1>Facebook</h1><main><h1>'+s.name+'</h1>'+post(s,href)+'</main>';
+    const result=view(s,html);
+    a.equal(result.error,undefined);
+    a.equal(result.posts.length,1);
+  }
+});
+test('主页标题缺失仍能识别目标链接，无关域名和其他账号链接必须拒绝',()=>{
+ const good=post(p,'/Poketcgalerts/posts/123');
+ a.equal(view(p,good).posts?.length,1);
+ a.equal(view(p,good,p.url+'/posts/').posts?.length,1);
+ a.ok(view(p,good,'https://www.facebook.com/Other').error);
+ a.ok(view(p,post(p,'/Other/posts/123')).error);
+ a.ok(view(p,'<h1>Facebook</h1><p>Loading</p>').error.includes('链接'));
+ a.equal(view(p,'<form><input type="password">Login</form>').hold,true);
+});
+test('可见正文无永久链接时使用内容去重，只接收目标作者，后补链接不重发',()=>{
+ const html=(who,body,href='')=>'<section role="article"><h3>'+who+'</h3><div data-ad-preview="message">'+body+'</div>'+href+'</section>';
+ const good=html(p.name,'New cards today'),noise=html('Other','Some news');
+ const x=view(p,good+noise);a.equal(x.posts?.length,1);a.equal(x.posts[0].url,p.url);
+ const init=cw.process(p,{},x,1).next;
+ const next=view(p,html(p.name,'New cards today','<a href="/Poketcgalerts/posts/123">5 min</a>')+html(p.name,'Another restock'));
+ a.equal(cw.process(p,init,next,2).events.length,1)
+});
+test('添加网址仅接受主页和商品，去掉跟踪参数、拒绝重复和外站',()=>{
+ const fb=cw.parseSource('https://m.facebook.com/ExampleTCG/?ref=share','卡牌店',cw.sources);
+ a.equal(fb.url,'https://www.facebook.com/ExampleTCG');a.equal(fb.user,'exampletcg');
+ a.equal(view(fb,post({name:'Other Name'},'/ExampleTCG/posts/112')).posts?.length,1);
+ const num=cw.parseSource('https://www.facebook.com/people/Test/1234567890/','',[]);
+ a.equal(num.uid,'1234567890');
+ const prod=cw.parseSource('https://www.walmart.ca/en/ip/card-box/AAA123456789?ref=x','A',[]);
+ a.equal(prod.sku,'AAA123456789');a.equal(view(prod,shop().replace('One Piece','New card')).state,'in');
+ for(const url of [p.url,r.url,w.url,'https://facebook.com/groups/123','https://www.facebook.com/Poketcgalerts/posts/123','https://facebook.com.evil.org/d','https://www.walmart.ca/en/search?q=x','https://facebook.com/login','https://www.facebook.com/permalink.php?story_fbid=123'])a.throws(()=>cw.parseSource(url,'',cw.sources));
+});
+test('自定义目标保存后手动启用，参与检查，删除后不再轮询',async()=>{
+ const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32)};
+ const {id}=await h.handle({op:'add',url:'https://facebook.com/ExampleTCG',name:'Example'});
+ a.ok(!(await h.handle({op:'view'})).d.enabled.includes(id));
+ await h.handle({op:'start',ids:[id],agree:true,minutes:2});a.equal(h.created.length,1);
+ h.seen[1]={posts:[{id:'a'}]};await h.poll(1);a.ok(h.data.data.states[id].seen);
+ await h.handle({op:'remove',id});await h.tick();a.equal(h.data.data.running,false);a.ok(!h.data.data.states[id]);a.equal(h.data.data.custom.length,0);
+ await a.rejects(h.handle({op:'remove',id:'poke'}));
+});
+test('在旧版配对和设置基础上，面板能添加、应用、移除，保留原目标和配对',async()=>{
+ const h=harness();
+ h.data.auth={chat:12,token:'123456:'+'a'.repeat(32),bot:'FakeBot'};
+ const before={...h.data.auth};
+ h.data.data={running:true,minutes:2,states:{poke:{seen:['11'],ok:1}},enabled:['poke','v9'],queue:[],history:[]};
+ const b=new JSDOM(read('index.html'),{url:'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html',runScripts:'outside-only'}).window;
+ try{
+   b.chrome={runtime:{id:'test',sendMessage:async m=>({ok:true,...await h.handle(m)})}};
+   b.confirm=()=>true;
+   b.eval(read('core.js')+'\n'+read('panel.js'));
+   await new Promise(resolve=>setImmediate(resolve));
+   const ui=id=>b.document.getElementById(id);
+   a.equal(ui('minutes').value,'2');a.equal(ui('paired').textContent,'已配对');
+   ui('toggleAdd').click();a.equal(ui('adding').hidden,false);
+   ui('targetUrl').value='https://www.facebook.com/ExampleTCG';
+   ui('targetName').value='Example';
+   await ui('addTarget').onclick();
+   a.equal(ui('enablefb-exampletcg').checked,true);a.equal(ui('fb-exampletcg').innerText||ui('fb-exampletcg').textContent,'待应用');
+   await ui('start').onclick();
+   a.deepEqual(Array.from(h.data.data.enabled),['poke','v9','fb-exampletcg']);
+   a.equal(h.created.length,3);a.equal(ui('minutes').value,'2');
+   await ui('remove-fb-exampletcg').onclick();a.equal(ui('fb-exampletcg'),null);
+   a.deepEqual(Array.from(h.data.data.enabled),['poke','v9']);a.equal(h.data.data.states.poke.seen[0],'11');
+   a.deepEqual(h.data.auth,before);
+ }finally{b.close()}
+});
+test('没有 article 标签的主页可按发布者区分正文，慢加载不会立即报错',async()=>{
+ const html='<main><h1>Poke TCG Alerts</h1><div><h3>Poke TCG Alerts</h3><div data-ad-comet-preview="message">Restock</div></div><div><h3>Other</h3><div data-ad-comet-preview="message">Reply</div></div></main>';
+ a.equal(view(p,html).posts.length,1);
+ const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32)};
+ await h.handle({op:'start',ids:['poke'],agree:true,minutes:2});
+ h.seen[1]={error:'页面未就绪'};await h.poll(1);
+ a.ok(h.data.data.states.poke.wait);a.ok(!h.data.data.states.poke.fail);
+ h.seen[1]=view(p,html);await h.poll(1);
+ a.equal(h.data.data.states.poke.kind,'ok');a.equal(h.sent.length,0);
+});
+test('第三方 tcg vault 缺货时仍标明卖家，第三方价格不会显示或推送',()=>{
+ const sample='Sorry, this item is out of stock\nShop similar\n'+shop('tcg vault','Currently out of stock').replace('$29.95','$79.69');
+ const result=view(v,sample);
+ a.equal(result.state,'other');a.equal(result.seller,'tcg vault');a.ok(!result.price);
+ const first=cw.process(v,{},result,1);
+ a.match(first.next.status,/tcg vault/);a.match(first.next.status,/第三方/);a.doesNotMatch(first.next.status,/79\.69|自营缺货/);
+ a.equal(first.events.length,0);
+ const third=cw.process(v,first.next,view(v,shop('tcg vault')),2);
+ a.equal(third.events.length,0);a.doesNotMatch(third.next.status,/\$/);
+ const stock=cw.process(v,third.next,view(v,shop('Walmart Canada')),3);
+ a.equal(stock.events.length,1);a.match(stock.next.status,/Walmart Canada/);
+});
+test('未知卖家、由 Walmart 配送的第三方均不推送，已知自营缺货可展示自营价格',()=>{
+ const missing=view(v,shop('','Currently out of stock').replace('Sold and shipped by ',''));
+ a.ok(!missing.price);a.ok(missing.error);a.equal(cw.process(v,{},missing,1).events.length,0);
+ const fulfilled=view(v,shop('Walmart').replace('Sold and shipped by Walmart','Sold by tcg vault and shipped by Walmart'));
+ a.equal(fulfilled.state,'other');a.equal(fulfilled.seller,'tcg vault');a.ok(!fulfilled.price);
+ const self=cw.process(v,{},view(v,shop('Walmart','Currently out of stock')),2);
+ a.match(self.next.status,/Walmart/);a.match(self.next.status,/缺货/);a.match(self.next.status,/29.95/);a.equal(self.events.length,0);
+});
+test('升级后移除旧版未核实的缺货价格并保留 Telegram 配对',async()=>{
+ const h=harness();h.data.auth={bot:'TestBot'};
+ h.data.data={running:false,minutes:2,states:{v9:{stock:'out',status:'缺货 · CA$79.69'}},enabled:['v9'],queue:[],history:[{url:v.url,text:v.name+' · 缺货 · CA$79.69'}]};
+ const {d,bot}=await h.handle({op:'view'});
+ a.doesNotMatch(JSON.stringify(d),/79\.69/);a.match(d.states.v9.status,/核对卖家/);a.equal(bot,'TestBot');
+});
