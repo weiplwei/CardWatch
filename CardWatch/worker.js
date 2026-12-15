@@ -1,0 +1,202 @@
+importScripts('core.js');
+const local=chrome.storage.local, session=chrome.storage.session;
+const secured=local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
+const init=()=>({running:false,states:{},queue:[],history:[],minutes:5,enabled:CW.sources.map(x=>x.id)});
+const read=async()=>{await secured;return (await local.get('data')).data||init()};
+async function save(d){
+  await local.set({data:d});
+  const bad=d.pushError||d.enabled.some(id=>d.states[id]?.kind==='warn');
+  await chrome.action.setBadgeBackgroundColor({color:bad?'#b45309':'#107764'});
+  await chrome.action.setBadgeText({text:d.running?(bad?'!':'ON'):''});
+}
+const log=(d,text,url)=>{d.history.unshift({text,url,time:Date.now()});d.history.length=Math.min(d.history.length,60)};
+async function telegram(token,method,body={}){
+  if(!/^\d{5,16}:[A-Za-z0-9_-]{24,100}$/.test(token||'')) throw Error('请粘贴 BotFather 提供的完整 Token');
+  let res;
+  try{
+    const result=await fetch('https://api.telegram.org/bot'+token+'/'+method,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+      redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(10000)});
+    res=await result.json();
+  }catch{throw Error('无法连接 Telegram，请检查网络')}
+  if(!res.ok) throw Error(({401:'Token 无效',404:'Token 无效',403:'请先在 Telegram 启动机器人',409:'机器人已接入其他服务，请使用专用机器人',429:'请求过多，稍后再试'})[res.error_code]||'Telegram 请求失败');
+  return res.result;
+}
+async function send(auth,e){
+  const text=e.text+(e.time?'\n'+new Date(e.time).toLocaleString('zh-CN',{hour12:false}):'');
+  return telegram(auth.token,'sendMessage',{chat_id:auth.chat,text,link_preview_options:{is_disabled:true},
+    ...(e.url?{reply_markup:{inline_keyboard:[[{text:e.url.includes('walmart.ca/')?'打开商品':'查看 Facebook',url:e.url}]]}}:{})});
+}
+async function flush(d){
+  if(!d.queue.length || (d.retry||0)>Date.now())return;
+  const {auth}=await local.get('auth');
+  if(!auth)return;
+  for(let i=0;d.queue.length && i<6;i++){
+    const item=d.queue[0];
+    if(item.stock && (Date.now()-item.time>15*60000 || d.states[item.source]?.stock!=='in')){
+      d.queue.shift();log(d,'已丢弃过期库存提醒');continue;
+    }
+    if(i) await new Promise(done=>setTimeout(done,1150));
+    try{
+      await send(auth,item);d.queue.shift();d.pushError='';d.retry=0;log(d,'已发送 · '+item.text.split('\n')[0],item.url);
+      await save(d);
+    }catch(e){d.pushError=e.message; d.retry=Date.now()+60000;break}
+  }
+  if(!d.queue.length)d.pushError='';
+  await save(d);
+}
+function matches(s,raw){
+  try{
+    const u=new URL(raw),path=u.pathname.toLowerCase().replace(/\/+$/,'');
+    if(u.origin!==new URL(s.url).origin)return false;
+    return s.sku ? path.endsWith('/'+s.sku.toLowerCase()) && path.includes('/ip/') :
+      path==='/'+s.user || path==='/'+s.uid || path.endsWith('/'+s.uid) ||
+      path==='/profile.php' && u.searchParams.get('id')===s.uid;
+  }catch{return false}
+}
+async function tabs(){return (await session.get('watchTabs')).watchTabs||{}}
+async function getTab(id){if(id)try{return await chrome.tabs.get(id)}catch{}}
+function record(d,s,r){
+  const old=d.states[s.id]||{},now=Date.now();
+  const {next,events}=CW.process(s,old,r,now);
+  next.wait=0;
+  next.due=now+60000*Math.min(60,d.minutes*(r.error?2**Math.min(4,next.fail-1):1));
+  d.states[s.id]=next;
+  if(s.sku && r.state && r.state!=='in')d.queue=d.queue.filter(e=>!(e.source===s.id && e.stock));
+  if(!d.queue.length)d.pushError='';
+  if(old.status!==next.status||events.length)log(d,s.name+' · '+next.status,s.url);
+  for(const event of events)d.queue.push({...event,source:s.id,stock:r.state==='in',time:now});
+}
+async function requestTab(d,s,map){
+  const st=d.states[s.id]||={};
+  const t=await getTab(map[s.id]);
+  try{
+    if(t && matches(s,t.url)){
+      if(t.active && (await chrome.windows.get(t.windowId)).focused){
+        st.due=Date.now()+60000; st.status='正在查看此页，切换标签后刷新';st.kind='warn';return;
+      }
+      await chrome.tabs.reload(t.id);
+    }else{
+      const nt=await chrome.tabs.create({url:s.url,active:false});
+      map[s.id]=nt.id;await session.set({watchTabs:map});
+    }
+    st.wait=Date.now();st.status='正在读取页面…';st.kind='loading';
+    scheduleRead(map[s.id]);
+  }catch{record(d,s,{error:'无法打开标签页，请保持普通 Chrome 窗口开启'})}
+}
+async function poll(tabId){
+  const d=await read(); if(!d.running)return;
+  const map=await tabs(),s=CW.sources.find(x=>map[x.id]===tabId);
+  if(!s || !d.enabled.includes(s.id))return;
+  const st=d.states[s.id]; if(!st?.wait && !st?.hold)return;
+  const tab=await getTab(tabId);
+  if(tab?.status==='loading' && Date.now()-st.wait<80000)return;
+  let r;
+  try{
+    if(!tab || (st.hold && !matches(s,tab.url)))return;
+    const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:CW.inspect,args:[s]});
+    r=result;
+  }catch{}
+  record(d,s,r||{error:'页面不可读，请检查网站权限、登录或网络'});
+  await save(d);await flush(d);
+}
+function scheduleRead(id){setTimeout(()=>run(()=>poll(id)),7500)}
+async function tick(){
+  const d=await read(); if(!d.running)return;
+  const map=await tabs(),later=[];
+  for(const s of CW.sources){
+    if(!d.enabled.includes(s.id))continue;
+    const st=d.states[s.id]||={};
+    const t=await getTab(map[s.id]);
+    if(st.hold){if(t && matches(s,t.url))later.push(t.id);continue}
+    if(st.wait && t){
+      if(Date.now()-st.wait>7000)later.push(t.id);
+      continue;
+    }
+    if(!t || !st.due || st.due<=Date.now()) await requestTab(d,s,map);
+  }
+  await save(d);await flush(d);
+  for(const id of later)run(()=>poll(id));
+}
+let tail=Promise.resolve();
+function run(task){const p=tail.then(task);tail=p.catch(()=>{});return p}
+async function ensure(){
+  if(!await chrome.alarms.get('cw'))await chrome.alarms.create('cw',{periodInMinutes:1});
+}
+async function handle(m){
+  const d=await read(),{auth}=await local.get('auth');
+  if(m.op==='view'){
+    const {pending:p}=await session.get('pending');
+    return {d,bot:auth?.bot,pairing:!auth && p?.until>Date.now()?{bot:p.bot,code:p.code}:null};
+  }
+  if(m.op==='cancel'){await session.remove('pending');return {}}
+  if(m.op==='verify'){
+    const bot=await telegram(m.token,'getMe');
+    const code=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
+    const pending={token:m.token,code,bot:bot.username,until:Date.now()+600000};
+    await session.set({pending});return {code,bot:bot.username};
+  }
+  if(m.op==='pair'){
+    const {pending:p}=await session.get('pending');
+    if(!p || p.until<Date.now() || p.code!==m.code)throw Error('配对已过期，请重新验证 Token');
+    const updates=await telegram(p.token,'getUpdates',{timeout:0,limit:100});
+    const msg=updates.map(u=>u.message).find(x=>x?.chat.type==='private' && x.from?.id===x.chat.id &&
+      [p.code,'/start '+p.code].includes(x.text?.trim()));
+    if(!msg)throw Error('还没收到配对码，请私聊机器人发送下方配对码后重试');
+    const a={token:p.token,chat:msg.chat.id,bot:p.bot};
+    await send(a,{text:'✅ CardWatch 配对成功。请回到电脑面板启动监控。'});
+    await local.set({auth:a});await session.remove('pending');
+    d.pushError='';d.retry=0;log(d,'已配对 @'+a.bot);await save(d);return {};
+  }
+  if(m.op==='forget'){
+    await local.remove('auth');await session.remove('pending');
+    d.running=false;d.queue=[];d.pushError='';d.retry=0;await chrome.alarms.clear('cw');await save(d);return {};
+  }
+  if(m.op==='test'){
+    if(!auth)throw Error('请先配对 Telegram');
+    await send(auth,{text:'✅ CardWatch 测试消息 · 手机通知通道正常',time:Date.now()});return {};
+  }
+  if(m.op==='focus'){
+    const s=CW.sources.find(x=>x.id===m.id);if(!s)return {};
+    const t=await getTab((await tabs())[s.id]);
+    if(t && (matches(s,t.url)||t.url?.startsWith(new URL(s.url).origin+'/blocked')||t.url?.startsWith('https://www.facebook.com/login'))){
+      await chrome.windows.update(t.windowId,{focused:true});await chrome.tabs.update(t.id,{active:true});
+    }else{
+      const nt=await chrome.tabs.create({url:s.url});
+      if(d.running && d.enabled.includes(s.id)){
+        const map=await tabs();map[s.id]=nt.id;await session.set({watchTabs:map});
+        const st=d.states[s.id]||={};st.wait=Date.now();
+        await save(d);scheduleRead(nt.id);
+      }
+    }
+    return {};
+  }
+  if(m.op==='stop'){
+    d.running=false;await chrome.alarms.clear('cw');log(d,'已暂停监控');await save(d);return {};
+  }
+  if(m.op==='start'){
+    if(!auth)throw Error('请先完成 Telegram 配对');
+    if(!m.agree)throw Error('请先确认监控范围和网站许可');
+    const enabled=CW.sources.filter(s=>m.ids.includes(s.id)).map(s=>s.id);
+    if(!enabled.length)throw Error('至少选择一个监控目标');
+    d.enabled=enabled; d.minutes=[2,5,10,15,30].includes(m.minutes)?m.minutes:5;
+    d.running=true;d.queue=d.queue.filter(e=>enabled.includes(e.source));
+    for(const state of Object.values(d.states)){state.due=0;state.wait=0;state.hold=false}
+    log(d,'启动监控 · '+enabled.length+' 个目标');await save(d);await ensure();await tick();return {};
+  }
+  throw Error('不支持的操作');
+}
+chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+  if(sender.url!==chrome.runtime.getURL('index.html'))return;
+  run(()=>handle(msg)).then(v=>reply({ok:true,...v}),e=>reply({ok:false,error:e.message}));return true;
+});
+chrome.tabs.onUpdated.addListener((id,change)=>{
+  if(change.status==='complete')tabs().then(map=>{if(Object.values(map).includes(id))scheduleRead(id)});
+});
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cw')run(tick)});
+chrome.action.onClicked.addListener(()=>chrome.runtime.openOptionsPage());
+async function resume(){
+  const d=await read(); if(d.running){await ensure();await tick()}
+}
+chrome.runtime.onStartup.addListener(()=>run(resume));
+chrome.runtime.onInstalled.addListener(e=>{if(e.reason==='install')chrome.runtime.openOptionsPage();else run(resume)});

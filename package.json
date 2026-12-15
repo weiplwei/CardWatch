@@ -1,0 +1,8 @@
+{
+  "name": "cardwatch",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "scripts": { "test": "node --test tests/check.cjs" },
+  "devDependencies": { "jsdom": "31.3.0" }
+}

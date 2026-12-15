@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CardWatch · 卡牌提醒</title><link rel="stylesheet" href="style.css">
+<script defer src="core.js"></script><script defer src="panel.js"></script></head>
+<body>
+<header><div class="wrap bar"><div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#164739"/><rect x="9" y="7" width="15" height="20" rx="3" transform="rotate(-13 16 17)" stroke="#b6e7c0" stroke-width="2" fill="none"/><rect x="14" y="10" width="14" height="19" rx="3" fill="#ddf8a5"/><path d="M21 14L22.5 18L26 19.5L22.5 21L21 25L19.5 21L16 19.5L19.5 18Z" fill="#164739"/></svg>CardWatch</div><span id="live">未启动</span></div></header>
+<main class="wrap">
+<div id="preview" hidden>这是离线预览。请在 Chrome 扩展管理页加载 CardWatch 文件夹，再打开扩展面板操作。</div>
+<div class="headline"><div><p class="kicker">CARD WATCH &nbsp; / &nbsp; CANADA</p><h1>卡牌监控</h1><p id="summary">Facebook 全部新帖 · Walmart Canada 自营补货</p></div><button id="stop" class="outline" hidden>暂停监控</button></div>
+<div class="grid"><div>
+<section><div class="sectionhead"><h2>监控列表</h2><span class="mute">点名称查看页面 ↗</span></div>
+<div id="rows"></div>
+<div class="settings">
+<label>检查间隔 <select id="minutes"><option value="2">2 分钟</option><option selected value="5">5 分钟</option><option value="10">10 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option></select></label>
+<span class="mute">按上次读取时间计算，约有 1 分钟偏差</span></div>
+<div class="foot"><label class="note"><input type="checkbox" id="agree"><span>我已确认有权定时读取勾选的页面。将在 Chrome 打开专用标签页，仅向配对的 Telegram 私聊发送提醒与链接。<a href="https://about.fb.com/news/2021/04/how-we-combat-scraping/" target="_blank" rel="noopener">Meta 说明</a> · <a href="https://www.walmart.ca/en/help/article/terms-of-use/e4f09ed615244a33b8493381499a07e1" target="_blank" rel="noopener">Walmart 条款</a></span></label>
+<button id="start" class="primary">启动监控</button><div id="actionMsg" role="status"></div></div></section>
+<section><div class="sectionhead"><h2>最近动态</h2><span id="queue" class="mute"></span></div><div id="events">启动后会在这里记录状态变化和推送结果。</div></section>
+</div><aside>
+<section><div class="sectionhead"><h2>Telegram</h2><span id="paired" class="tag">未配对</span></div>
+<div class="inside">
+<div id="setup">
+<p>在 iPhone 上打开 <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather ↗</a>，发送 <code>/newbot</code>，按提示创建专用机器人。</p>
+<label for="token">机器人 Token</label>
+<input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 BotFather 给你的 Token">
+<button id="verify" class="primary">生成配对码</button>
+<p class="small">Token 仅用于请求 Telegram，配对后保存在当前 Chrome 扩展的本机存储中，未额外加密。请勿共享电脑账户。</p>
+</div>
+<div hidden id="pairing"><p>用 iPhone 私聊 <a id="botlink" target="_blank" rel="noopener"></a>，点「开始」并发送下方配对码。10 分钟内有效。</p><strong id="code"></strong><button id="pair" class="primary">确认配对并发测试消息</button><button id="back" class="link">重新输入 Token</button></div>
+<div hidden id="connected"><p id="bot"></p><button id="test" class="outline">发送测试消息</button> <button class="link" id="forget">解除配对</button></div>
+<div id="msg" role="status"></div>
+</div></section>
+<section class="tips"><h2>保持提醒在线</h2>
+<p><b>01</b>保持电脑清醒、联网和 Chrome 运行。面板可以关闭，专用标签页请留在后台。</p>
+<p><b>02</b>首次只记录已有帖子。之后不筛关键词，提醒所有新识别的帖子。登录限制、排序或两轮间的短暂更新可能导致遗漏。</p>
+<p><b>03</b>仅检查商品主报价。先在 Walmart 设置配送地区。遇到验证，点名称打开专用页处理，再切回其他标签。</p>
+</section></aside></div>
+</main></body></html>
