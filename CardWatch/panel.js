@@ -24,9 +24,10 @@ function addRow(s){
   check.id='enable'+s.id;check.type='checkbox';check.checked=true;check.setAttribute('aria-label',s.name);
   const btn=el('button','link',s.name);btn.id='open'+s.id;
   const status=el('div','state','未检查');status.id=s.id;
-  info.append(btn,el('div','mute',s.sku?'仅提醒自营 · '+s.sku:'Facebook · 全部新帖'));
+  info.append(btn,el('div','mute',s.bandai?'P-Bandai US · 仅 PRE-ORDER':s.sku?'仅提醒自营 · '+s.sku:'Facebook · 全部新帖'));
   row.id='row-'+s.id;
-  row.append(check,el('div',s.sku?'icon box':'icon',s.sku?(s.vol?'V'+s.vol:'W'):'f'),info,status);$('rows').append(row);
+  const icon=s.bandai?el('div','icon bandai','PB'):el('div',s.sku?'icon box':'icon',s.sku?(s.vol?'V'+s.vol:'W'):'f');
+  row.append(check,icon,info,status);$('rows').append(row);
   btn.title=s.url;
   if(s.custom){
     const remove=el('button','remove','移除');remove.id='remove-'+s.id;
@@ -46,6 +47,11 @@ function toggleAdd(open){
   if(open)$('targetUrl').focus();
 }
 $('toggleAdd').onclick=()=>toggleAdd($('adding').hidden);
+$('fillBandai').onclick=()=>{
+  $('targetUrl').value=CW.seriesUrl;
+  show('addMsg','');
+  $('addTarget').focus();
+};
 bind('addTarget',async()=>{
   const {id}=await rpc('add',{url:$('targetUrl').value,name:$('targetName').value});
   await refresh();
@@ -103,7 +109,13 @@ bind('pair',async()=>{await rpc('pair',{code});code='';$('code').textContent='';
 bind('test',async()=>{await rpc('test');return '已发送，请检查 Telegram。'});
 bind('forget',async()=>{if(confirm('将暂停监控并清除本地配对和待发消息，确定继续？')){await rpc('forget');return '已解除配对。'}});
 bind('start',async()=>{
-  await rpc('start',{ids:current.filter(s=>$('enable'+s.id).checked).map(s=>s.id),minutes:Number($('minutes').value),agree:$('agree').checked});
+  const selected=current.filter(s=>$('enable'+s.id).checked);
+  if(!$('agree').checked)throw Error('请先确认监控范围和网站许可');
+  if(selected.some(s=>s.bandai)){
+    const granted=await chrome.permissions.request({origins:['https://p-bandai.com/*']});
+    if(!granted)throw Error('未授权 P-Bandai，本次设置未生效。可取消勾选此项后重试。');
+  }
+  await rpc('start',{ids:selected.map(s=>s.id),minutes:Number($('minutes').value),agree:true});
   return '已启动。请查看每项的读取结果。';
 },'actionMsg');
 bind('stop',async()=>{await rpc('stop');return '已暂停，专用标签页可以关闭。'},'actionMsg');

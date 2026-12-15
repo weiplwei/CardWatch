@@ -7,14 +7,23 @@ const CW = (() => {
   ];
 
   const all=d=>sources.concat(d.custom||[]);
+  const seriesUrl='https://p-bandai.com/us/series/onepiece-series?_f_shops=05-0004&_f_series=03-002';
+  function isSeries(u){
+    return u.origin==='https://p-bandai.com' && !u.username && !u.password &&
+      u.pathname.replace(/\/+$/,'')==='/us/series/onepiece-series' &&
+      u.searchParams.getAll('_f_shops').join(',')==='05-0004' &&
+      u.searchParams.getAll('_f_series').join(',')==='03-002';
+  }
   function parseSource(raw,label='',existing=sources){
-    const bad=()=>{throw Error('请粘贴 Facebook 主页或 Walmart.ca 商品详情页的完整网址')};
+    const bad=()=>{throw Error('请使用 Facebook 主页、Walmart.ca 商品或 P-Bandai 美国海贼王卡牌列表链接')};
     let u;try{u=new URL(raw.trim())}catch{bad()}
     if(u.protocol!=='https:'||u.port||u.username||u.password)bad();
     const path=u.pathname.replace(/\/+$/,'');
     const name=String(label).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g,' ').trim().slice(0,80);
     let s;
-    if(['www.walmart.ca','walmart.ca'].includes(u.hostname)){
+    if(isSeries(u)){
+      s={id:'pb-onepiece',bandai:true,name:name||'P-Bandai US · 海贼王卡牌',url:seriesUrl};
+    }else if(['www.walmart.ca','walmart.ca'].includes(u.hostname)){
       const sku=path.match(/^\/(?:en|fr)\/ip\/(?:[^/]+\/)?([a-z0-9]{6,20})$/i)?.[1]?.toUpperCase();
       if(!sku)bad();
       s={id:'wm-'+sku,name:name||'Walmart · '+sku,sku,url:'https://www.walmart.ca/en/ip/seort/'+sku};
@@ -44,6 +53,43 @@ const CW = (() => {
        /we like real shoppers|press and hold the button below/i.test(body.slice(0,500)))
       return error('请在监控标签页完成验证或登录',true);
     if(!root || !body.trim()) return error('网页尚未加载');
+    if(s.bandai){
+      const params=new URL(location.href).searchParams;
+      if(path!=='/us/series/onepiece-series' || params.getAll('_f_shops').join(',')!=='05-0004' ||
+         params.getAll('_f_series').join(',')!=='03-002')
+        return error('P-Bandai 的美国站或海贼王卡牌筛选已改变');
+      // Search results and the unrelated recommendation carousel share the same card class.
+      const cards=document.querySelectorAll('.o-search-product a.c-product__link[href]');
+      const clean=x=>flat((x||'').replace(/[\u200b-\u200f\ufeff]/g,''));
+      const active=new Map(),closed=new Set(),scanned=new Set();
+      const visible=e=>e.getClientRects().length&&!e.closest('[hidden],[aria-hidden="true"]')&&
+        getComputedStyle(e).visibility!=='hidden';
+      for(const link of cards){
+        if(!visible(link)||link.closest('.c-search-recommend-carousel'))continue;
+        const u=new URL(link.href), id=u.pathname.match(/^\/us\/item\/([a-z0-9_-]+)\/?$/i)?.[1];
+        if(!id||u.origin!==location.origin)continue;
+        const title=clean(link.querySelector('.c-product__title')?.innerText);
+        if(!title)continue;
+        scanned.add(id);
+        if(!/\bONE\s*PIECE\s+CARD\s+GAME\b/i.test(title) ||
+          /\b(?:play\s*mats?|sleeves?|deck\s*(?:cases?|boxes?)|card\s*(?:cases?|holders?|binders?)|storage\s*box)\b/i.test(title) &&
+          !/\b(?:boosters?|cards|packs?|set|collection)\b/i.test(title))continue;
+        const flags=[...link.querySelectorAll('.p-flag__item')].filter(visible)
+          .map(el=>clean(el.innerText).toUpperCase().replace(/[‐‑‒–—]/g,'-'));
+        if(flags.some(f=>/CLOSED|ENDED|SOLD OUT|OUT OF STOCK|NO LONGER AVAILABLE|NOT AVAILABLE/.test(f))){
+          closed.add(id);active.delete(id);continue;
+        }
+        if(!flags.includes('PRE-ORDER')||flags.some(f=>/COMING SOON|UPCOMING|NOT YET/.test(f))||closed.has(id))continue;
+        const currency=clean(link.querySelector('.c-product__price')?.innerText);
+        const price=currency.match(/US\$\s*[\d,]+(?:\.\d{2})?/i)?.[0].replace(/\s+/g,'')||'';
+        active.set(id,{id,title:title.slice(0,210),price,url:u.origin+'/us/item/'+id});
+      }
+      if(!scanned.size){
+        if(/\b0 results\b/i.test(body)&&/BANDAI CARD SHOP/i.test(body))return {items:[],closed:[],count:0};
+        return error('尚未读到 P-Bandai 列表，请检查页面或地区');
+      }
+      return {items:[...active.values()],closed:[...closed],count:scanned.size};
+    }
     if(s.sku){
       const heading=flat(document.querySelector('#main-title,h1')?.innerText);
       const sku=path.split('/').at(-1).toUpperCase();
@@ -156,7 +202,18 @@ const CW = (() => {
       }
     }else{
       next.warned=false;next.ok=now;next.kind='ok';
-      if(s.sku){
+      if(s.bandai){
+        const notified=new Set(prev.notified||[]);
+        for(const id of r.closed)notified.delete(id);
+        for(const item of r.items){
+          if(notified.has(item.id))continue;
+          events.push({preorder:item.id,url:item.url,text:'🔴 P-Bandai US · PRE-ORDER\n'+item.title+
+            (item.price?'\n'+item.price:'')+'\n请打开商品页确认预售时间和余量。'});
+          notified.add(item.id);
+        }
+        next.notified=[...notified].slice(-2000);
+        next.status='本页 '+r.count+' 件 · PRE-ORDER '+r.items.length+' 件'+(events.length?' · 新增 '+events.length:'');
+      }else if(s.sku){
         next.status=r.state==='other'
           ? '第三方 · '+r.seller+(r.out?' · 缺货':'')+'（已过滤）'
           : (r.seller||'Walmart')+(r.state==='out'?' · 自营缺货':' · 自营可加入购物车')+(r.price?' · CA'+r.price:'');
@@ -178,5 +235,5 @@ const CW = (() => {
     }
     return {next,events};
   }
-  return {sources,all,parseSource,inspect,process};
+  return {sources,all,parseSource,inspect,process,isSeries,seriesUrl};
 })();

@@ -6,14 +6,15 @@
 <header><div class="wrap bar"><div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#164739"/><rect x="9" y="7" width="15" height="20" rx="3" transform="rotate(-13 16 17)" stroke="#b6e7c0" stroke-width="2" fill="none"/><rect x="14" y="10" width="14" height="19" rx="3" fill="#ddf8a5"/><path d="M21 14L22.5 18L26 19.5L22.5 21L21 25L19.5 21L16 19.5L19.5 18Z" fill="#164739"/></svg>CardWatch</div><span id="live">未启动</span></div></header>
 <main class="wrap">
 <div id="preview" hidden>这是离线预览。请在 Chrome 扩展管理页加载 CardWatch 文件夹，再打开扩展面板操作。</div>
-<div class="headline"><div><p class="kicker">CARD WATCH &nbsp; / &nbsp; CANADA</p><h1>卡牌监控</h1><p id="summary">Facebook 全部新帖 · Walmart Canada 自营补货</p></div><button id="stop" class="outline" hidden>暂停监控</button></div>
+<div class="headline"><div><p class="kicker">CARD WATCH &nbsp; / &nbsp; CA + US</p><h1>卡牌监控</h1><p id="summary">Facebook 新帖 · Walmart Canada 自营补货 · P-Bandai US 预售</p></div><button id="stop" class="outline" hidden>暂停监控</button></div>
 <div class="grid"><div>
 <section><div class="sectionhead"><h2>监控列表</h2><button id="toggleAdd" aria-expanded="false" aria-controls="adding">＋ 添加监控</button></div>
 <div id="adding" hidden>
-<label for="targetUrl">Facebook 主页或 Walmart.ca 商品链接</label>
+<label for="targetUrl">粘贴 Facebook 主页、Walmart.ca 商品或 P-Bandai 列表链接</label>
+<button id="fillBandai" type="button">一键填入 P-Bandai 海贼王卡牌列表</button>
 <input id="targetUrl" type="url" inputmode="url" autocomplete="off" placeholder="粘贴 https://… 链接">
 <div class="newTarget"><input id="targetName" maxlength="80" aria-label="备注名称" placeholder="备注名称（可选）"><button id="addTarget" class="primary">加入列表</button></div>
-<div class="small">仅支持主页和商品详情页。暂不支持群组、单条帖子和其他商城。</div>
+<div class="small">P-Bandai 仅支持美国海贼王卡牌筛选页。启用时请求网站权限，只提醒结果列表中标有 PRE-ORDER 的卡牌。</div>
 <div role="status" id="addMsg"></div></div>
 <div id="rows"></div>
 <div class="settings">

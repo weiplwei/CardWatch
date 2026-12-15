@@ -199,3 +199,80 @@ test('升级后移除旧版未核实的缺货价格并保留 Telegram 配对',as
  const {d,bot}=await h.handle({op:'view'});
  a.doesNotMatch(JSON.stringify(d),/79\.69/);a.match(d.states.v9.status,/核对卖家/);a.equal(bot,'TestBot');
 });
+const series='https://p-bandai.com/us/series/onepiece-series?_f_shops=05-0004&_f_series=03-002';
+const bandai={id:'pb-onepiece',name:'ONE PIECE',bandai:true,url:series};
+const product=(sku,flag,title='ONE PIECE CARD GAME Booster Box',cost='120.00')=>
+ '<a class="c-product__link" href="/us/item/'+sku+'?ref=shop"><p class="c-product__title">'+title+'</p><div class="c-product__price">US$\u200c'+cost+'</div><ul class="p-flag"><li class="p-flag__item">'+flag+'</li></ul></a>';
+const seriesPage=cards=>'<main><h1>ONE PIECE</h1><div class="o-search-product">'+cards+'</div><div class="c-search-recommend-carousel">'+product('F2900447001','PRE-ORDER','DIGIMON TAMAGOTCHI')+product('N111','PRE-ORDER')+'</div></main>';
+test('前台查看 RipSociety 仍读取现有帖子，切到后台后恢复刷新',async()=>{
+ const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32)};
+ const start={op:'start',ids:['rip'],agree:true,minutes:2};
+ let reloads=0;h.context.chrome.windows={get:async()=>({focused:true})};
+ h.context.chrome.tabs.reload=async()=>{reloads++};
+ await h.handle(start);h.seen[1]={posts:[{id:'a',url:r.url}]};await h.poll(1);
+ h.created[0].active=true;await h.handle(start);
+ a.equal(reloads,0);a.notEqual(h.data.data.states.rip.kind,'warn');
+ h.seen[1]={posts:[{id:'b',url:r.url}]};await h.poll(1);
+ a.equal(h.sent.length,1);a.match(h.data.data.states.rip.status,/前台/);
+ h.created[0].active=false;await h.tick();a.equal(reloads,1);
+ await h.poll(1);a.equal(h.sent.length,1);a.doesNotMatch(h.data.data.states.rip.status,/前台/);
+});
+test('只接受 P-Bandai 美国海贼王卡牌筛选，链接可去跟踪参数与去重',()=>{
+ const s=cw.parseSource(series+'&utm_source=x');a.equal(s.url,series);a.equal(s.bandai,true);
+ a.throws(()=>cw.parseSource(series.replace('05-0004','04-1111')));
+ a.throws(()=>cw.parseSource(series.replace('p-bandai.com','p-bandai.com.invalid')));
+ a.throws(()=>cw.parseSource('https://p-bandai.com/us/series/onepiece-series?_f_series=03-002&_f_shops=05-0004','',[s]));
+ a.ok(JSON.parse(read('manifest.json')).optional_host_permissions.includes('https://p-bandai.com/*'));
+});
+test('真实列表结构只识别独立 PRE-ORDER 标签，排除关闭、相似字样、配件和推荐位',()=>{
+ const closed=product('N9065182001','PRE-ORDER CLOSED');
+ const items=closed+product('N12','PRE-ORDER SOON')+product('N13','PRE-ORDER','ONE PIECE CARD GAME Official Playmat')+
+ product('N14','PRE-ORDER','DIGIMON CARD GAME')+product('N15','SOLD OUT','ONE PIECE CARD GAME PRE-ORDER')+
+ product('N16','PRE-ORDER')+product('N16','PRE-ORDER')+product('N17','PRE-ORDER</li><li class="p-flag__item">SOLD OUT');
+ const check=view(bandai,seriesPage(items));a.equal(check.items?.length,1);
+ a.equal(check.items[0].url,'https://p-bandai.com/us/item/N16');a.equal(check.items[0].price,'US$120.00');
+ a.equal(view(bandai,seriesPage(closed)).items.length,0);a.ok(view(bandai,seriesPage('')).error);
+ a.ok(view(bandai,seriesPage(items),series.replace('03-002','00-000')).error);
+});
+test('预售首次命中通知，跨轮去重，重排、暂时缺失或读取失败不重发，显式关闭后再开放可重发',()=>{
+ const active=view(bandai,seriesPage(product('N12','PRE-ORDER')));
+ const absent=view(bandai,seriesPage(product('N34','PRE-ORDER CLOSED')));
+ const closed=view(bandai,seriesPage(product('N12','PRE-ORDER CLOSED')));
+ let prev={},counts=[];for(const sample of [active,active,absent,{error:'loading'},active,closed,active]){
+   const {next,events}=cw.process(bandai,prev,sample,1);counts.push(events.length);prev=next;
+ }a.deepEqual(counts,[1,0,0,0,0,0,1])
+});
+test('只有在启用 P-Bandai 时请求可选权限，拒绝不改原监控；同意后发出商品直链',async()=>{
+ const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32),bot:'FakeBot'};
+ h.data.data={running:true,minutes:2,states:{},enabled:['rip'],queue:[],history:[],sellerRevision:1};
+ const b=new JSDOM(read('index.html'),{url:'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html',runScripts:'outside-only'}).window;
+ let granted=false,requests=0;
+ h.context.chrome.permissions={contains:async()=>granted};
+ try{
+   b.chrome={permissions:{request:async({origins})=>{requests++;a.equal(origins.join(','),'https://p-bandai.com/*');return granted}},runtime:{id:'test',sendMessage:async m=>({ok:true,...await h.handle(m)})}};
+   b.eval(read('core.js')+'\n'+read('panel.js'));await new Promise(resolve=>setImmediate(resolve));
+   const ui=id=>b.document.getElementById(id);
+   ui('toggleAdd').click();ui('fillBandai').click();a.equal(ui('targetUrl').value,series);
+   await ui('addTarget').onclick();a.equal(requests,0);
+   await ui('start').onclick();a.equal(requests,1);a.equal(h.created.length,0);a.deepEqual(h.data.data.enabled,['rip']);
+   granted=true;await ui('start').onclick();a.equal(h.created[1].url,series);
+   h.seen[2]=view(bandai,seriesPage(product('N12','PRE-ORDER')));
+   await h.poll(2);a.equal(h.sent.length,1);
+   const button=h.sent[0].reply_markup.inline_keyboard[0][0];
+   a.equal(button.url,'https://p-bandai.com/us/item/N12');a.equal(button.text,'查看预售商品');
+   a.match(h.sent[0].text,/US\$120.00/);a.match(h.sent[0].text,/PRE-ORDER/);
+   a.match(h.data.data.states['pb-onepiece'].status,/PRE-ORDER 1 件/);
+   await ui('start').onclick();await h.poll(2);a.equal(h.created.length,2);a.equal(h.sent.length,1);
+ }finally{b.close()}
+});
+test('预售已结束时丢弃断网积压，撤销网站权限后不再打开页面',async()=>{
+ const h=harness();h.data.auth={chat:12,token:'123456:'+'a'.repeat(32)};
+ let granted=true;h.context.chrome.permissions={contains:async()=>granted};
+ const {id}=await h.handle({op:'add',url:series});
+ const start={op:'start',ids:[id],agree:true,minutes:2};
+ await h.handle(start);h.context.offline=true;
+ h.seen[1]=view(bandai,seriesPage(product('N12','PRE-ORDER')));await h.poll(1);a.equal(h.data.data.queue.length,1);
+ await h.handle(start);h.seen[1]=view(bandai,seriesPage(product('N12','PRE-ORDER CLOSED')));await h.poll(1);
+ a.equal(h.data.data.queue.length,0);a.equal(h.sent.length,0);
+ delete h.sessionData.watchTabs;granted=false;await h.tick();a.equal(h.created.length,1);a.match(h.data.data.states[id].status,/未授权/);
+});

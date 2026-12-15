@@ -43,8 +43,10 @@ async function telegram(token,method,body={}){
 }
 async function send(auth,e){
   const text=e.text+(e.time?'\n'+new Date(e.time).toLocaleString('zh-CN',{hour12:false}):'');
+  const label=e.url?.startsWith('https://p-bandai.com/')?(e.preorder?'查看预售商品':'查看预售列表'):
+    e.url?.includes('walmart.ca/')?'打开商品':'查看 Facebook';
   return telegram(auth.token,'sendMessage',{chat_id:auth.chat,text,link_preview_options:{is_disabled:true},
-    ...(e.url?{reply_markup:{inline_keyboard:[[{text:e.url.includes('walmart.ca/')?'打开商品':'查看 Facebook',url:e.url}]]}}:{})});
+    ...(e.url?{reply_markup:{inline_keyboard:[[{text:label,url:e.url}]]}}:{})});
 }
 async function flush(d){
   if(!d.queue.length || (d.retry||0)>Date.now())return;
@@ -52,6 +54,9 @@ async function flush(d){
   if(!auth)return;
   for(let i=0;d.queue.length && i<6;i++){
     const item=d.queue[0];
+    if(item.preorder && (Date.now()-item.time>15*60000 || !d.states[item.source]?.notified?.includes(item.preorder))){
+      d.queue.shift();log(d,'已丢弃过期预售提醒');continue;
+    }
     if(item.stock && (Date.now()-item.time>15*60000 || d.states[item.source]?.stock!=='in')){
       d.queue.shift();log(d,'已丢弃过期库存提醒');continue;
     }
@@ -68,6 +73,7 @@ function matches(s,raw){
   try{
     const u=new URL(raw),path=u.pathname.toLowerCase().replace(/\/+$/,'').replace(/\/posts$/,'');
     if(u.origin!==new URL(s.url).origin)return false;
+    if(s.bandai)return CW.isSeries(u);
     return s.sku ? path.endsWith('/'+s.sku.toLowerCase()) && path.includes('/ip/') :
       !!((s.user && path==='/'+s.user) || (s.uid && (path==='/'+s.uid ||
       path.startsWith('/people/') && path.endsWith('/'+s.uid) ||
@@ -80,9 +86,15 @@ function record(d,s,r){
   const old=d.states[s.id]||{},now=Date.now();
   const {next,events}=CW.process(s,old,r,now);
   next.wait=0;
+  if(old.foreground&&!r.error){
+    next.status+=' · 前台只读，切走后刷新';
+    next.resumeRefresh=true;
+  }
+  next.foreground=false;
   next.due=now+60000*Math.min(60,d.minutes*(r.error?2**Math.min(4,next.fail-1):1));
   d.states[s.id]=next;
   if(s.sku && r.state && r.state!=='in')d.queue=d.queue.filter(e=>!(e.source===s.id && e.stock));
+  if(s.bandai && r.closed?.length)d.queue=d.queue.filter(e=>!(e.source===s.id && r.closed.includes(e.preorder)));
   if(!d.queue.length)d.pushError='';
   if(old.status!==next.status||events.length)log(d,s.name+' · '+next.status,s.url);
   for(const event of events)d.queue.push({...event,source:s.id,stock:r.state==='in',time:now});
@@ -91,11 +103,10 @@ async function requestTab(d,s,map){
   const st=d.states[s.id]||={};
   const t=await getTab(map[s.id]);
   try{
+    st.foreground=false;st.resumeRefresh=false;
     if(t && matches(s,t.url)){
-      if(t.active && (await chrome.windows.get(t.windowId)).focused){
-        st.due=Date.now()+60000; st.status='正在查看此页，切换标签后刷新';st.kind='warn';return;
-      }
-      await chrome.tabs.reload(t.id);
+      st.foreground=!!(t.active && (await chrome.windows.get(t.windowId)).focused);
+      if(!st.foreground)await chrome.tabs.reload(t.id);
     }else{
       const nt=await chrome.tabs.create({url:s.url,active:false});
       map[s.id]=nt.id;await session.set({watchTabs:map});
@@ -118,7 +129,7 @@ async function poll(tabId){
     r=result;
   }catch{}
   if(!s.sku && r?.error && !r.hold && st.wait && Date.now()-st.wait<17000){
-    st.status='等待帖子加载，稍后再读…';
+    st.status=s.bandai?'等待商品列表加载…':'等待帖子加载，稍后再读…';
     await save(d);
     setTimeout(()=>run(()=>poll(tabId)),10000);
     return;
@@ -133,13 +144,19 @@ async function tick(){
   for(const s of CW.all(d)){
     if(!d.enabled.includes(s.id))continue;
     const st=d.states[s.id]||={};
+    if(s.bandai && !await chrome.permissions.contains({origins:['https://p-bandai.com/*']})){
+      st.status='未授权 P-Bandai，请重新应用设置';st.kind='warn';st.wait=0;
+      d.queue=d.queue.filter(e=>e.source!==s.id);
+      continue;
+    }
     const t=await getTab(map[s.id]);
     if(st.hold){if(t && matches(s,t.url))later.push(t.id);continue}
     if(st.wait && t){
       if(Date.now()-st.wait>7000)later.push(t.id);
       continue;
     }
-    if(!t || !st.due || st.due<=Date.now()) await requestTab(d,s,map);
+    const leftForeground=st.resumeRefresh && t && (!t.active || !(await chrome.windows.get(t.windowId)).focused);
+    if(!t || !st.due || st.due<=Date.now() || leftForeground) await requestTab(d,s,map);
   }
   await save(d);await flush(d);
   for(const id of later)run(()=>poll(id));

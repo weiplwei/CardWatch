@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "CardWatch · 卡牌提醒",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minimum_chrome_version": "120",
-  "description": "在本机跟踪 Facebook 主页新帖与 Walmart Canada 自营补货，通过 Telegram 私聊提醒。",
+  "description": "跟踪 Facebook 主页新帖、Walmart Canada 自营补货和 P-Bandai 美国站海贼王卡牌预售，通过 Telegram 私聊提醒。",
+  "optional_host_permissions": ["https://p-bandai.com/*"],
   "permissions": ["storage", "alarms", "scripting"],
   "host_permissions": ["https://www.facebook.com/*","https://www.walmart.ca/*","https://api.telegram.org/*"],
   "background": {"service_worker": "worker.js"},
